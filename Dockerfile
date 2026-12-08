@@ -15,11 +15,13 @@ COPY server/ ./
 COPY --from=web-builder /src/server/internal/webui/dist ./internal/webui/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kalenda-server ./cmd/kalenda-server
 
-# Stage 3: Slim Debian runtime with FFmpeg, VA-API, and Vulkan drivers
+# Stage 3: Slim Debian runtime with FFmpeg, Intel/AMD VA-API, and Vulkan drivers
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     ffmpeg \
+    intel-media-va-driver \
+    i965-va-driver \
     mesa-va-drivers \
     mesa-vulkan-drivers \
     libvulkan1 \

@@ -327,6 +327,8 @@ export interface components {
             /** Format: int64 */
             active_direct: number;
             /** Format: int64 */
+            active_remux: number;
+            /** Format: int64 */
             active_transcode: number;
             /** Format: double */
             memory_alloc_mb: number;
@@ -713,6 +715,7 @@ export interface components {
             fps: number;
             hw_accel: string;
             is_direct_play: boolean;
+            is_remux: boolean;
             /** Format: date-time */
             last_access_at: string;
             media_id: string;

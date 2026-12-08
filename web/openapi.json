@@ -17,6 +17,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "active_remux": {
+            "format": "int64",
+            "type": "integer"
+          },
           "active_transcode": {
             "format": "int64",
             "type": "integer"
@@ -48,6 +52,7 @@
           "shm_used_bytes",
           "memory_alloc_mb",
           "active_direct",
+          "active_remux",
           "active_transcode"
         ],
         "type": "object"
@@ -1087,6 +1092,9 @@
           "is_direct_play": {
             "type": "boolean"
           },
+          "is_remux": {
+            "type": "boolean"
+          },
           "last_access_at": {
             "format": "date-time",
             "type": "string"
@@ -1132,7 +1140,8 @@
           "started_at",
           "last_access_at",
           "work_dir_bytes",
-          "is_direct_play"
+          "is_direct_play",
+          "is_remux"
         ],
         "type": "object"
       },

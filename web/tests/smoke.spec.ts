@@ -16,5 +16,5 @@ test('login flow, library rendering, search, and admin session monitor', async (
 
 	await page.goto('/admin');
 	await expect(page.getByText('Admin & Live-Session-Monitor')).toBeVisible();
-	await expect(page.getByText('Direct Play (Zero-Copy)')).toBeVisible();
+	await expect(page.getByText('Direct Play / Remux')).toBeVisible();
 });

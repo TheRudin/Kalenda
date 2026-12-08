@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -421,6 +423,7 @@ type AdminSessionsResponse struct {
 		ShmUsedBytes   int64                   `json:"shm_used_bytes"`
 		MemoryAllocMB  float64                 `json:"memory_alloc_mb"`
 		ActiveDirect   int                     `json:"active_direct"`
+		ActiveRemux    int                     `json:"active_remux"`
 		ActiveTranscod int                     `json:"active_transcode"`
 	}
 }
@@ -477,7 +480,7 @@ func (s *Server) registerOpenAPIRoutes() {
 		resp := &HealthResponse{}
 		resp.Body.Status = "ok"
 		resp.Body.Version = "1.0.0"
-		resp.Body.HWAccel = s.cfg.HWAccel
+		resp.Body.HWAccel = string(s.trans.EffectiveHWAccel())
 		resp.Body.TranscodeDir = s.trans.BaseDir()
 		return resp, nil
 	})
@@ -495,6 +498,7 @@ func (s *Server) registerOpenAPIRoutes() {
 			return nil, huma.Error401Unauthorized("invalid credentials")
 		}
 		ok, err := auth.VerifyPassword(input.Body.Password, user.PasswordHash)
+		debug.FreeOSMemory()
 		if err != nil || !ok {
 			return nil, huma.Error401Unauthorized("invalid credentials")
 		}
@@ -1037,11 +1041,14 @@ func (s *Server) registerOpenAPIRoutes() {
 			return nil, huma.Error403Forbidden("admin role required")
 		}
 		sessions := s.trans.ListSessions()
-		var directCount, transCount int
+		var directCount, remuxCount, transCount int
 		for _, sess := range sessions {
-			if sess.IsDirectPlay {
+			switch {
+			case sess.IsDirectPlay:
 				directCount++
-			} else {
+			case sess.IsRemux:
+				remuxCount++
+			default:
 				transCount++
 			}
 		}
@@ -1054,6 +1061,7 @@ func (s *Server) registerOpenAPIRoutes() {
 		resp.Body.ShmUsedBytes = s.trans.BaseDirUsageBytes()
 		resp.Body.MemoryAllocMB = float64(mem.Alloc) / (1024 * 1024)
 		resp.Body.ActiveDirect = directCount
+		resp.Body.ActiveRemux = remuxCount
 		resp.Body.ActiveTranscod = transCount
 		return resp, nil
 	})
@@ -1295,8 +1303,8 @@ func (s *Server) registerStreamingRoutes() {
 		http.ServeFile(w, r, path)
 	})
 
-	// HLS Session Stop & /dev/shm Cleanup
-	s.Router.Delete("/stream/hls/{session_id}", func(w http.ResponseWriter, r *http.Request) {
+	// HLS Session Stop & /dev/shm Cleanup (DELETE + POST /stop for navigator.sendBeacon)
+	stopHLSHandler := func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.authenticateRequest(r); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -1311,9 +1319,11 @@ func (s *Server) registerStreamingRoutes() {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	})
+	}
+	s.Router.Delete("/stream/hls/{session_id}", stopHLSHandler)
+	s.Router.Post("/stream/hls/{session_id}/stop", stopHLSHandler)
 
-	// External Subtitle Serving
+	// External Subtitle Serving (supports on-the-fly .srt -> WebVTT conversion via ?format=vtt for browsers)
 	s.Router.Get("/stream/subtitles/{media_id}/{stream_id}", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.authenticateRequest(r); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -1329,7 +1339,21 @@ func (s *Server) registerStreamingRoutes() {
 			http.Error(w, "subtitle not found", http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if r.URL.Query().Get("format") == "vtt" && strings.EqualFold(filepath.Ext(st.ExternalPath), ".srt") {
+			raw, err := os.ReadFile(st.ExternalPath)
+			if err != nil {
+				http.Error(w, "subtitle file unavailable", http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+			_, _ = w.Write([]byte(convertSRTToWebVTT(string(raw))))
+			return
+		}
+		if strings.EqualFold(filepath.Ext(st.ExternalPath), ".vtt") {
+			w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		} else {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		}
 		http.ServeFile(w, r, st.ExternalPath)
 	})
 
@@ -1529,4 +1553,13 @@ func boolToInt(b bool) int64 {
 		return 1
 	}
 	return 0
+}
+
+var srtTimestampRegex = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})`)
+
+func convertSRTToWebVTT(srt string) string {
+	clean := strings.TrimPrefix(srt, "\uFEFF")
+	clean = strings.ReplaceAll(clean, "\r\n", "\n")
+	clean = srtTimestampRegex.ReplaceAllString(clean, "$1.$2")
+	return "WEBVTT\n\n" + strings.TrimSpace(clean) + "\n"
 }

@@ -38,8 +38,9 @@ export function formatBytes(bytes?: number): string {
 }
 
 export function formatDuration(ms?: number): string {
-	if (!ms || ms <= 0) return '0m';
+	if (!ms || ms <= 0) return '—';
 	const totalSec = Math.floor(ms / 1000);
+	if (totalSec < 60) return `0:${String(totalSec).padStart(2, '0')}`;
 	const h = Math.floor(totalSec / 3600);
 	const m = Math.floor((totalSec % 3600) / 60);
 	if (h > 0) return `${h}h ${m}m`;

@@ -1,6 +1,7 @@
 package transcode
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,29 +22,33 @@ var ErrSessionNotFound = errors.New("transcode session not found")
 
 // SessionInfo is returned to the Admin Live-Session-Monitor.
 type SessionInfo struct {
-	SessionID     string                `json:"session_id"`
-	MediaID       string                `json:"media_id"`
-	MediaTitle    string                `json:"media_title"`
-	Username      string                `json:"username"`
-	ProfileName   string                `json:"profile_name"`
-	Client        string                `json:"client"`
-	Mode          decision.PlaybackMode `json:"mode"`
-	HWAccel       HWAccelMode           `json:"hw_accel"`
-	BitrateBps    int64                 `json:"bitrate_bps"`
-	FPS           float64               `json:"fps"`
-	StartedAt     time.Time             `json:"started_at"`
-	LastAccessAt  time.Time             `json:"last_access_at"`
-	WorkDirBytes  int64                 `json:"work_dir_bytes"`
-	IsDirectPlay  bool                  `json:"is_direct_play"`
+	SessionID    string                `json:"session_id"`
+	MediaID      string                `json:"media_id"`
+	MediaTitle   string                `json:"media_title"`
+	Username     string                `json:"username"`
+	ProfileName  string                `json:"profile_name"`
+	Client       string                `json:"client"`
+	Mode         decision.PlaybackMode `json:"mode"`
+	HWAccel      HWAccelMode           `json:"hw_accel"`
+	BitrateBps   int64                 `json:"bitrate_bps"`
+	FPS          float64               `json:"fps"`
+	StartedAt    time.Time             `json:"started_at"`
+	LastAccessAt time.Time             `json:"last_access_at"`
+	WorkDirBytes int64                 `json:"work_dir_bytes"`
+	IsDirectPlay bool                  `json:"is_direct_play"`
+	IsRemux      bool                  `json:"is_remux"`
 }
 
 type managedSession struct {
-	info    SessionInfo
-	workDir string
-	cmd     *exec.Cmd
-	cancel  context.CancelFunc
-	done    chan struct{}
-	mu      sync.Mutex
+	info        SessionInfo
+	req         StartSessionRequest
+	workDir     string
+	cmd         *exec.Cmd
+	cancel      context.CancelFunc
+	done        chan struct{}
+	failedEarly bool
+	retriedSW   bool
+	mu          sync.Mutex
 }
 
 // Manager orchestrates active HLS transcode sessions and direct-play session tracking.
@@ -59,7 +64,8 @@ type Manager struct {
 	stopCh   chan struct{}
 }
 
-// NewManager creates an HLS session manager backed by baseDir (e.g. /dev/shm/kalenda).
+// NewManager creates an HLS session manager backed by baseDir (e.g. /dev/shm/kalenda)
+// and probes GPU hardware encoding capability at startup, falling back cleanly to software libx264 if unavailable.
 func NewManager(baseDir string, hwAccel HWAccelMode, vaapiDevice string, idleTimeout time.Duration, logger *slog.Logger) *Manager {
 	if idleTimeout <= 0 {
 		idleTimeout = 30 * time.Second
@@ -67,10 +73,16 @@ func NewManager(baseDir string, hwAccel HWAccelMode, vaapiDevice string, idleTim
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if vaapiDevice == "" {
+		vaapiDevice = "/dev/dri/renderD128"
+	}
 	_ = os.MkdirAll(baseDir, 0o755)
+
+	effectiveAccel := detectEffectiveHWAccel(hwAccel, vaapiDevice, logger)
+
 	m := &Manager{
 		baseDir:     baseDir,
-		hwAccel:     hwAccel,
+		hwAccel:     effectiveAccel,
 		vaapiDevice: vaapiDevice,
 		idleTimeout: idleTimeout,
 		logger:      logger,
@@ -79,6 +91,50 @@ func NewManager(baseDir string, hwAccel HWAccelMode, vaapiDevice string, idleTim
 	}
 	go m.reaperLoop()
 	return m
+}
+
+// detectEffectiveHWAccel runs a fast 1-frame FFmpeg probe to verify the configured GPU pipeline actually works.
+func detectEffectiveHWAccel(requested HWAccelMode, vaapiDevice string, logger *slog.Logger) HWAccelMode {
+	if requested == "" || requested == HWAccelSoftware {
+		return HWAccelSoftware
+	}
+	if requested == HWAccelVAAPI || requested == HWAccelQSV {
+		if _, err := os.Stat(vaapiDevice); err != nil {
+			logger.Warn("GPU device unavailable, falling back to software libx264 transcoding",
+				"requested", requested, "device", vaapiDevice, "err", err)
+			return HWAccelSoftware
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	var testArgs []string
+	switch requested {
+	case HWAccelQSV:
+		testArgs = []string{"-hide_banner", "-loglevel", "error", "-init_hw_device", "qsv=hw", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1", "-frames:v", "1", "-c:v", "h264_qsv", "-f", "null", "-"}
+	case HWAccelVulkan:
+		testArgs = []string{"-hide_banner", "-loglevel", "error", "-init_hw_device", "vulkan=vk:0", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1", "-frames:v", "1", "-f", "null", "-"}
+	default:
+		testArgs = []string{"-hide_banner", "-loglevel", "error", "-vaapi_device", vaapiDevice, "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1", "-vf", "format=nv12,hwupload", "-frames:v", "1", "-c:v", "h264_vaapi", "-f", "null", "-"}
+	}
+
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "ffmpeg", testArgs...)
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		logger.Warn("GPU hardware encode self-test failed, automatically using software libx264 fallback",
+			"requested", requested, "device", vaapiDevice, "stderr", strings.TrimSpace(stderr.String()))
+		return HWAccelSoftware
+	}
+
+	logger.Info("GPU hardware transcoding verified", "hw_accel", requested, "device", vaapiDevice)
+	return requested
+}
+
+// EffectiveHWAccel returns the active hardware acceleration mode after startup probing.
+func (m *Manager) EffectiveHWAccel() HWAccelMode {
+	return m.hwAccel
 }
 
 // StartSessionRequest describes inputs to launch an HLS transcoding/remuxing session.
@@ -108,28 +164,8 @@ func (m *Manager) StartHLSSession(req StartSessionRequest) (SessionInfo, error) 
 		accel = req.HWAccelOverride
 	}
 
-	spec := CommandSpec{
-		InputPath:        req.InputPath,
-		OutputDir:        workDir,
-		HWAccel:          accel,
-		VAAPIDevice:      m.vaapiDevice,
-		Decision:         req.Decision,
-		StartSeconds:     req.StartSeconds,
-		AudioStreamIndex: req.AudioStreamIndex,
-		SegmentSeconds:   4,
-	}
-
-	args := BuildFFmpegArgs(spec)
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-
-	if err := cmd.Start(); err != nil {
-		cancel()
-		_ = os.RemoveAll(workDir)
-		return SessionInfo{}, fmt.Errorf("start ffmpeg: %w", err)
-	}
-
 	now := time.Now().UTC()
+	isRemux := req.Decision.VideoCopy && req.Decision.AudioCopy
 	info := SessionInfo{
 		SessionID:    sessionID,
 		MediaID:      req.MediaID,
@@ -144,28 +180,79 @@ func (m *Manager) StartHLSSession(req StartSessionRequest) (SessionInfo, error) 
 		StartedAt:    now,
 		LastAccessAt: now,
 		IsDirectPlay: false,
+		IsRemux:      isRemux,
 	}
 
 	ms := &managedSession{
 		info:    info,
+		req:     req,
 		workDir: workDir,
-		cmd:     cmd,
-		cancel:  cancel,
-		done:    make(chan struct{}),
+	}
+
+	if err := m.launchFFmpeg(ms, accel); err != nil {
+		_ = os.RemoveAll(workDir)
+		return SessionInfo{}, err
 	}
 
 	m.mu.Lock()
 	m.sessions[sessionID] = ms
 	m.mu.Unlock()
 
+	return info, nil
+}
+
+func (m *Manager) launchFFmpeg(ms *managedSession, accel HWAccelMode) error {
+	spec := CommandSpec{
+		InputPath:        ms.req.InputPath,
+		OutputDir:        ms.workDir,
+		HWAccel:          accel,
+		VAAPIDevice:      m.vaapiDevice,
+		Decision:         ms.req.Decision,
+		StartSeconds:     ms.req.StartSeconds,
+		AudioStreamIndex: ms.req.AudioStreamIndex,
+		SegmentSeconds:   4,
+	}
+
+	args := BuildFFmpegArgs(spec)
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	var stderrBuf bytes.Buffer
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return fmt.Errorf("start ffmpeg: %w", err)
+	}
+
+	done := make(chan struct{})
+	ms.mu.Lock()
+	ms.cmd = cmd
+	ms.cancel = cancel
+	ms.done = done
+	ms.failedEarly = false
+	ms.info.HWAccel = accel
+	ms.mu.Unlock()
+
 	go func() {
-		defer close(ms.done)
+		defer close(done)
 		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			m.logger.Warn("ffmpeg exited with error", "session_id", sessionID, "err", err)
+			errTail := strings.TrimSpace(stderrBuf.String())
+			if len(errTail) > 500 {
+				errTail = errTail[len(errTail)-500:]
+			}
+			m.logger.Warn("ffmpeg exited with error",
+				"session_id", ms.info.SessionID,
+				"hw_accel", accel,
+				"err", err,
+				"stderr", errTail,
+			)
+			ms.mu.Lock()
+			ms.failedEarly = true
+			ms.mu.Unlock()
 		}
 	}()
 
-	return info, nil
+	return nil
 }
 
 // RegisterDirectPlay records an active Direct-Play stream for visibility in the Admin Live-Session-Monitor.
@@ -187,6 +274,7 @@ func (m *Manager) RegisterDirectPlay(mediaID, mediaTitle, username, profileName,
 			StartedAt:    now,
 			LastAccessAt: now,
 			IsDirectPlay: true,
+			IsRemux:      false,
 		},
 	}
 	m.mu.Lock()
@@ -196,6 +284,7 @@ func (m *Manager) RegisterDirectPlay(mediaID, mediaTitle, username, profileName,
 }
 
 // WaitForFile blocks briefly until FFmpeg produces the requested HLS artifact (master.m3u8, init.mp4, seg_xxxx.m4s).
+// If GPU transcoding fails early before producing master.m3u8, it automatically retries once with software libx264.
 func (m *Manager) WaitForFile(ctx context.Context, sessionID, filename string, timeout time.Duration) (string, error) {
 	if strings.Contains(filename, "/") || strings.Contains(filename, "\\") || strings.Contains(filename, "..") {
 		return "", fmt.Errorf("invalid segment filename")
@@ -218,6 +307,27 @@ func (m *Manager) WaitForFile(ctx context.Context, sessionID, filename string, t
 		if st, err := os.Stat(fullPath); err == nil && st.Size() > 0 {
 			return fullPath, nil
 		}
+
+		// Automatic runtime fallback from GPU to software libx264 if FFmpeg failed early
+		ms.mu.Lock()
+		shouldRetrySW := ms.failedEarly && !ms.retriedSW && ms.info.HWAccel != HWAccelSoftware && !ms.req.Decision.VideoCopy
+		if shouldRetrySW {
+			ms.retriedSW = true
+		}
+		failedTerminal := ms.failedEarly && !shouldRetrySW
+		ms.mu.Unlock()
+
+		if shouldRetrySW {
+			m.logger.Warn("retrying failed GPU transcode session with software libx264", "session_id", sessionID)
+			if err := m.launchFFmpeg(ms, HWAccelSoftware); err != nil {
+				return "", fmt.Errorf("software fallback failed: %w", err)
+			}
+			continue
+		}
+		if failedTerminal {
+			return "", fmt.Errorf("transcode process exited before producing %s", filename)
+		}
+
 		if time.Now().After(deadline) {
 			return "", fmt.Errorf("timed out waiting for %s", filename)
 		}
@@ -242,20 +352,27 @@ func (m *Manager) KillSession(sessionID string) error {
 		return ErrSessionNotFound
 	}
 
-	if ms.cancel != nil {
-		ms.cancel()
+	ms.mu.Lock()
+	cancel := ms.cancel
+	cmd := ms.cmd
+	done := ms.done
+	workDir := ms.workDir
+	ms.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
 	}
-	if ms.cmd != nil && ms.cmd.Process != nil {
-		_ = ms.cmd.Process.Kill()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
 	}
-	if ms.done != nil {
+	if done != nil {
 		select {
-		case <-ms.done:
+		case <-done:
 		case <-time.After(3 * time.Second):
 		}
 	}
-	if ms.workDir != "" {
-		if err := os.RemoveAll(ms.workDir); err != nil {
+	if workDir != "" {
+		if err := os.RemoveAll(workDir); err != nil {
 			return fmt.Errorf("remove session dir: %w", err)
 		}
 	}

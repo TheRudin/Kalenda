@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	argonMemory      = 64 * 1024 // 64 MiB
+	argonMemory      = 32 * 1024 // 32 MiB (OWASP compliant, low-footprint idle server)
 	argonIterations  = 3
 	argonParallelism = 2
 	argonSaltLen     = 16

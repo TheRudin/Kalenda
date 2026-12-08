@@ -12,6 +12,7 @@
 		type MediaItem
 	} from '$lib/api/client';
 	import { session } from '$lib/stores/session.svelte';
+	import KalendaLogo from '$lib/components/KalendaLogo.svelte';
 	import RematchDialog from '$lib/components/RematchDialog.svelte';
 
 	let item = $state<MediaItem | null>(null);
@@ -94,9 +95,9 @@
 					{#if item.poster_path}
 						<img src={item.poster_path} alt={item.title} class="aspect-[2/3] w-full object-cover" />
 					{:else}
-						<div class="aspect-[2/3] flex flex-col items-center justify-center p-4 text-center">
-							<span class="text-4xl mb-2">🐘</span>
-							<span class="text-xs uppercase tracking-widest text-purple-300/70">{item.container}</span>
+						<div class="aspect-[2/3] flex flex-col items-center justify-center p-4 text-center gap-3">
+							<KalendaLogo size={64} showWordmark={false} />
+							<span class="text-xs uppercase tracking-widest text-purple-300/75 font-semibold">{item.container}</span>
 						</div>
 					{/if}
 				</div>

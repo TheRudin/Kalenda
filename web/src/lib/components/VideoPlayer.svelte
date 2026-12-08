@@ -77,8 +77,11 @@
 			hls = null;
 		}
 		if (decision.mode !== 'DIRECT_PLAY' && sessionId) {
-			const url = buildAuthedUrl(`/stream/hls/${sessionId}`);
-			fetch(url, { method: 'DELETE', keepalive: true }).catch(() => {});
+			const stopUrl = buildAuthedUrl(`/stream/hls/${sessionId}/stop`);
+			const sent = typeof navigator !== 'undefined' && navigator.sendBeacon ? navigator.sendBeacon(stopUrl) : false;
+			if (!sent) {
+				fetch(stopUrl, { method: 'POST', keepalive: true }).catch(() => {});
+			}
 		}
 	}
 
@@ -163,7 +166,7 @@
 	});
 </script>
 
-<div class="relative w-full h-[calc(100dvh-4.5rem)] bg-black rounded-2xl overflow-hidden border border-purple-500/20 shadow-2xl">
+<div class="relative w-full h-[calc(100dvh-7.5rem)] min-h-[26rem] bg-black rounded-2xl overflow-hidden border border-purple-500/20 shadow-2xl">
 	<!-- svelte-ignore a11y_media_has_caption -->
 	<video
 		bind:this={videoEl}
@@ -179,7 +182,7 @@
 		onended={() => syncProgress('playback.stop')}
 	>
 		{#if subtitleUrl}
-			<track kind="subtitles" src={buildAuthedUrl(subtitleUrl)} default label="Untertitel" />
+			<track kind="subtitles" src={buildAuthedUrl(`${subtitleUrl}?format=vtt`)} default label="Untertitel" />
 		{/if}
 	</video>
 
@@ -212,8 +215,8 @@
 
 		<div class="flex items-center gap-2 pointer-events-auto">
 			<!-- Subtitle Delay Control (± ms) -->
-			<div class="hidden sm:flex items-center gap-1 bg-black/65 border border-white/15 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-xs">
-				<span class="text-purple-200/70 mr-1">Sub Delay:</span>
+			<div class="flex items-center gap-1 bg-black/65 border border-white/15 rounded-xl px-2 py-1.5 backdrop-blur-md text-xs">
+				<span class="hidden md:inline text-purple-200/70 mr-1">Sub Delay:</span>
 				<button
 					type="button"
 					onclick={() => adjustSubDelay(-100)}
@@ -281,7 +284,7 @@
 				<span>{Math.floor(currentTimeSec)}s / {Math.floor(durationSec || item.duration_ms / 1000)}s</span>
 			</div>
 			<p class="pt-1.5 text-[10px] text-purple-300/75 leading-relaxed border-t border-white/10">
-				{decision.reason}
+				{decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
 			</p>
 		</aside>
 	{/if}

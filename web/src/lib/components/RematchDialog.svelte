@@ -64,9 +64,9 @@
 	<div class="p-6">
 		<div class="flex items-start justify-between gap-4 mb-5">
 			<div>
-				<h1 id="rematch-dialog-title" class="text-lg font-bold text-white">
+				<h2 id="rematch-dialog-title" class="text-lg font-bold text-white">
 					Manuelles TMDB Re-Matching
-				</h1>
+				</h2>
 				<p class="text-xs text-purple-200/70 mt-1">
 					Korrigiere Metadaten, FSK-Freigabe & lokalen WebP-Cover-Cache.
 				</p>
@@ -74,7 +74,7 @@
 			<form method="dialog">
 				<button
 					type="submit"
-					aria-label="Schliessen"
+					aria-label="Schließen"
 					class="p-1.5 rounded-lg text-purple-200/70 hover:text-white hover:bg-white/10 transition-colors"
 				>
 					✕

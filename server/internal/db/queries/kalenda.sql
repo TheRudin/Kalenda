@@ -122,7 +122,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: ListMediaStreamsByMediaID :many
-SELECT * FROM media_streams WHERE media_id = ? ORDER BY stream_type ASC, stream_index ASC;
+SELECT * FROM media_streams
+WHERE media_id = ?
+ORDER BY CASE stream_type WHEN 'video' THEN 0 WHEN 'audio' THEN 1 ELSE 2 END ASC, stream_index ASC;
 
 -- name: GetMediaStreamByID :one
 SELECT * FROM media_streams WHERE id = ? AND media_id = ? LIMIT 1;

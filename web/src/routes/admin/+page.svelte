@@ -16,6 +16,7 @@
 	let shmUsedBytes = $state(0);
 	let memoryAllocMB = $state(0);
 	let activeDirect = $state(0);
+	let activeRemux = $state(0);
 	let activeTranscode = $state(0);
 	let webhooks = $state<WebhookItem[]>([]);
 
@@ -35,6 +36,7 @@
 		shmUsedBytes = data.shm_used_bytes;
 		memoryAllocMB = data.memory_alloc_mb;
 		activeDirect = data.active_direct;
+		activeRemux = data.active_remux;
 		activeTranscode = data.active_transcode;
 	}
 
@@ -146,20 +148,22 @@
 
 	<!-- KPI Cards -->
 	<div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-		<div class="kalenda-glass rounded-2xl p-5">
-			<p class="text-xs uppercase tracking-wider text-purple-300/70">Direct Play (Zero-Copy)</p>
-			<p class="text-3xl font-black text-emerald-400 mt-1">{activeDirect}</p>
+		<div class="kalenda-glass rounded-2xl p-5 min-w-0">
+			<p class="text-xs uppercase tracking-wider text-purple-300/70 truncate">Direct Play / Remux</p>
+			<p class="text-3xl font-black text-emerald-400 mt-1">{activeDirect + activeRemux}</p>
 		</div>
-		<div class="kalenda-glass rounded-2xl p-5">
-			<p class="text-xs uppercase tracking-wider text-purple-300/70">GPU Transcodes</p>
+		<div class="kalenda-glass rounded-2xl p-5 min-w-0">
+			<p class="text-xs uppercase tracking-wider text-purple-300/70 truncate">GPU Transcodes</p>
 			<p class="text-3xl font-black text-purple-400 mt-1">{activeTranscode}</p>
 		</div>
-		<div class="kalenda-glass rounded-2xl p-5">
-			<p class="text-xs uppercase tracking-wider text-purple-300/70">RAM-Disk ({shmDir})</p>
+		<div class="kalenda-glass rounded-2xl p-5 min-w-0">
+			<p class="text-xs uppercase tracking-wider text-purple-300/70 truncate" title={shmDir}>
+				RAM-Disk ({shmDir.split('/').pop() || shmDir})
+			</p>
 			<p class="text-3xl font-black text-white mt-1">{formatBytes(shmUsedBytes)}</p>
 		</div>
-		<div class="kalenda-glass rounded-2xl p-5">
-			<p class="text-xs uppercase tracking-wider text-purple-300/70">Go Server Heap</p>
+		<div class="kalenda-glass rounded-2xl p-5 min-w-0">
+			<p class="text-xs uppercase tracking-wider text-purple-300/70 truncate">Go Server Heap</p>
 			<p class="text-3xl font-black text-indigo-300 mt-1">{memoryAllocMB.toFixed(1)} MB</p>
 		</div>
 	</div>
@@ -173,7 +177,7 @@
 
 		{#if sessions.length === 0}
 			<p class="text-sm text-purple-200/65 py-6 text-center">
-				Aktuell keine laufenden Wiedergabe-Sessions. Server läuft im Idle-Modus (&lt; 50 MB RAM).
+				Aktuell keine laufenden Wiedergabe-Sessions. Server läuft im Idle-Modus ({memoryAllocMB.toFixed(1)} MB Heap).
 			</p>
 		{:else}
 			<div class="overflow-x-auto">

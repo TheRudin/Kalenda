@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -50,6 +51,7 @@ func main() {
 		logger.Error("failed to seed admin account", "err", err)
 		os.Exit(1)
 	}
+	debug.FreeOSMemory()
 
 	// Background initial media scan + fsnotify live watcher
 	go func() {
@@ -89,7 +91,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("kalenda-server listening", "addr", cfg.ListenAddr, "hw_accel", cfg.HWAccel, "transcode_dir", cfg.TranscodeDir)
+		logger.Info("kalenda-server listening", "addr", cfg.ListenAddr, "hw_accel", trans.EffectiveHWAccel(), "transcode_dir", cfg.TranscodeDir)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server error", "err", err)
 			os.Exit(1)

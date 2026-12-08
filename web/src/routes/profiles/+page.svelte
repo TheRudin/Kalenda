@@ -117,7 +117,7 @@
 		{/each}
 	</div>
 
-	<section class="kalenda-glass rounded-3xl p-6 max-w-2xl space-y-5">
+	<section class="kalenda-glass rounded-3xl p-6 max-w-4xl space-y-5">
 		<h2 class="text-lg font-bold text-white">Neues Profil erstellen</h2>
 		<form onsubmit={createProfile} class="grid sm:grid-cols-2 gap-4">
 			<div class="sm:col-span-2">

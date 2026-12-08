@@ -10,6 +10,7 @@
 		type MediaItem
 	} from '$lib/api/client';
 	import { session } from '$lib/stores/session.svelte';
+	import KalendaLogo from '$lib/components/KalendaLogo.svelte';
 	import MediaCard from '$lib/components/MediaCard.svelte';
 
 	let items = $state<MediaItem[]>([]);
@@ -21,35 +22,39 @@
 	let hero = $derived(continueWatching[0] ?? items[0] ?? null);
 	let heroVideo = $derived(hero ? primaryVideoStream(hero) : undefined);
 
-	async function loadLibrary() {
+	async function loadLibrary(includeContinueWatching = false) {
 		if (!session.isAuthenticated) return;
 		loading = true;
 		const profileId = session.activeProfile?.id ?? '';
 
-		const [libRes, cwRes] = await Promise.all([
-			apiClient.GET('/api/v1/library/items', {
-				params: {
-					header: authHeaders(session.accessToken),
-					query: {
-						profile_id: profileId || undefined,
-						type: typeFilter || undefined,
-						q: search.trim() || undefined,
-						limit: 60
-					}
+		const libPromise = apiClient.GET('/api/v1/library/items', {
+			params: {
+				header: authHeaders(session.accessToken),
+				query: {
+					profile_id: profileId || undefined,
+					type: typeFilter || undefined,
+					q: search.trim() || undefined,
+					limit: 60
 				}
-			}),
-			profileId
-				? apiClient.GET('/api/v1/library/continue-watching', {
-						params: {
-							header: authHeaders(session.accessToken),
-							query: { profile_id: profileId, limit: 12 }
-						}
-					})
-				: Promise.resolve({ data: null })
-		]);
+			}
+		});
 
-		items = libRes.data?.items ?? [];
-		continueWatching = cwRes.data?.items ?? [];
+		if (includeContinueWatching && profileId) {
+			const [libRes, cwRes] = await Promise.all([
+				libPromise,
+				apiClient.GET('/api/v1/library/continue-watching', {
+					params: {
+						header: authHeaders(session.accessToken),
+						query: { profile_id: profileId, limit: 12 }
+					}
+				})
+			]);
+			items = libRes.data?.items ?? [];
+			continueWatching = cwRes.data?.items ?? [];
+		} else {
+			const libRes = await libPromise;
+			items = libRes.data?.items ?? [];
+		}
 		loading = false;
 	}
 
@@ -59,7 +64,7 @@
 			goto('/login');
 			return;
 		}
-		await loadLibrary();
+		await loadLibrary(true);
 	});
 
 	let searchTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -114,7 +119,8 @@
 				</h1>
 
 				<p class="text-sm sm:text-base text-purple-100/75 leading-relaxed line-clamp-3">
-					{hero.overview || 'Zero-Copy 4K HEVC 10-Bit HDR Streaming im Heimnetz oder GPU-Tone-Mapped HLS unterwegs.'}
+					{hero.overview ||
+						`${resolutionBadge(hero.height) || 'HD'} ${heroVideo?.codec?.toUpperCase() || ''} ${heroVideo?.hdr_format && heroVideo.hdr_format !== 'SDR' ? heroVideo.hdr_format : ''} · Bereit für Direct Play im Heimnetz oder adaptives HLS-Streaming.`.trim()}
 				</p>
 
 				<div class="flex flex-wrap items-center gap-3 pt-2">
@@ -194,8 +200,8 @@
 				{/each}
 			</div>
 		{:else if items.length === 0}
-			<div class="kalenda-glass rounded-3xl p-12 text-center space-y-4">
-				<div class="text-3xl">🐘</div>
+			<div class="kalenda-glass rounded-3xl p-12 text-center space-y-4 flex flex-col items-center">
+				<KalendaLogo size={56} showWordmark={false} />
 				<h2 class="text-lg font-bold text-white">Noch keine Medien gefunden</h2>
 				<p class="text-sm text-purple-200/70 max-w-md mx-auto">
 					Lege 4K-MKV- oder MP4-Dateien in dein Medien-Verzeichnis und starte einen Scan im Admin-Dashboard.

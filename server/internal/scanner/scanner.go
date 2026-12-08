@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TheRudin/Kalenda/server/internal/db"
 	"github.com/TheRudin/Kalenda/server/internal/db/sqlcgen"
@@ -59,9 +60,12 @@ type Scanner struct {
 	workers         int
 	enableTrickplay bool
 	logger          *slog.Logger
+
+	trickplaySem chan struct{}
+	enrichSem    chan struct{}
 }
 
-// New creates a Scanner instance.
+// New creates a Scanner instance with bounded background concurrency for trickplay & metadata enrichment.
 func New(store *db.Store, scraper *metadata.Scraper, mediaDirs []string, imageCacheDir string, workers int, enableTrickplay bool, logger *slog.Logger) *Scanner {
 	if workers < 1 {
 		workers = 4
@@ -77,6 +81,8 @@ func New(store *db.Store, scraper *metadata.Scraper, mediaDirs []string, imageCa
 		workers:         workers,
 		enableTrickplay: enableTrickplay,
 		logger:          logger,
+		trickplaySem:    make(chan struct{}, 1), // Max 1 concurrent ffmpeg trickplay worker (prevents OOM/pids-limit crashes)
+		enrichSem:       make(chan struct{}, 2), // Max 2 concurrent TMDB API requests
 	}
 }
 
@@ -147,7 +153,7 @@ func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
 	return stats, nil
 }
 
-// Watch monitors media directories with fsnotify (inotify on Linux, kqueue on macOS) for immediate discovery.
+// Watch monitors media directories with fsnotify (inotify on Linux, kqueue on macOS) with write debouncing.
 func (s *Scanner) Watch(ctx context.Context) error {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -155,15 +161,50 @@ func (s *Scanner) Watch(ctx context.Context) error {
 	}
 	defer watcher.Close()
 
+	const maxWatchedDirs = 2048
+	watched := 0
 	for _, root := range s.mediaDirs {
 		if _, err := os.Stat(root); err != nil {
 			continue
 		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() {
-				_ = watcher.Add(path)
+			if err != nil || !d.IsDir() {
+				return nil
 			}
+			if watched >= maxWatchedDirs {
+				return filepath.SkipAll
+			}
+			if addErr := watcher.Add(path); addErr != nil {
+				s.logger.Warn("fsnotify watch skipped", "dir", path, "err", addErr)
+				return nil
+			}
+			watched++
 			return nil
+		})
+	}
+	s.logger.Info("filesystem watcher active", "watched_dirs", watched)
+
+	var (
+		debounceMu sync.Mutex
+		timers     = make(map[string]*time.Timer)
+	)
+	scheduleScan := func(filePath string) {
+		debounceMu.Lock()
+		defer debounceMu.Unlock()
+		if t, ok := timers[filePath]; ok {
+			t.Reset(2 * time.Second)
+			return
+		}
+		timers[filePath] = time.AfterFunc(2*time.Second, func() {
+			debounceMu.Lock()
+			delete(timers, filePath)
+			debounceMu.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			if _, _, err := s.ScanFile(ctx, filePath); err != nil {
+				s.logger.Warn("watch scan failed", "path", filePath, "err", err)
+			}
 		})
 	}
 
@@ -177,13 +218,15 @@ func (s *Scanner) Watch(ctx context.Context) error {
 			}
 			if event.Has(fsnotify.Create) || event.Has(fsnotify.Write) || event.Has(fsnotify.Rename) {
 				if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-					_ = watcher.Add(event.Name)
+					if watched < maxWatchedDirs {
+						if err := watcher.Add(event.Name); err == nil {
+							watched++
+						}
+					}
 					continue
 				}
 				if videoExtensions[strings.ToLower(filepath.Ext(event.Name))] {
-					if _, _, err := s.ScanFile(ctx, event.Name); err != nil {
-						s.logger.Warn("watch scan failed", "path", event.Name, "err", err)
-					}
+					scheduleScan(event.Name)
 				}
 			}
 		case err, ok := <-watcher.Errors:
@@ -367,10 +410,18 @@ func (s *Scanner) ScanFile(ctx context.Context, filePath string) (bool, int, err
 	}
 
 	if s.scraper != nil {
-		s.scraper.EnrichAsync(persisted.ID)
+		go func(id string) {
+			s.enrichSem <- struct{}{}
+			defer func() { <-s.enrichSem }()
+			s.scraper.EnrichAsync(id)
+		}(persisted.ID)
 	}
 	if s.enableTrickplay && s.imageCacheDir != "" {
-		go s.generateTrickplaySprite(persisted.ID, absPath)
+		go func(id, fp string) {
+			s.trickplaySem <- struct{}{}
+			defer func() { <-s.trickplaySem }()
+			s.generateTrickplaySprite(id, fp)
+		}(persisted.ID, absPath)
 	}
 
 	return true, len(externalSubs), nil

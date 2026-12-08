@@ -4,13 +4,14 @@
 	import { session } from '$lib/stores/session.svelte';
 	import KalendaLogo from '$lib/components/KalendaLogo.svelte';
 
-	let username = $state('admin');
+	let username = $state('');
 	let password = $state('');
 	let loading = $state(false);
 	let errorMsg = $state('');
 
 	async function handleLogin(e: SubmitEvent) {
 		e.preventDefault();
+		if (loading) return;
 		loading = true;
 		errorMsg = '';
 		const { data, error } = await apiClient.POST('/api/v1/auth/login', {
@@ -46,6 +47,7 @@
 					id="login-username"
 					type="text"
 					autocomplete="username"
+					placeholder="admin"
 					bind:value={username}
 					required
 					class="w-full rounded-2xl bg-black/45 border border-purple-500/30 px-4 py-3 text-sm text-white focus:border-purple-400 focus:outline-none"

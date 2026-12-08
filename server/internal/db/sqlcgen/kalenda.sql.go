@@ -722,7 +722,9 @@ func (q *Queries) ListMediaItems(ctx context.Context, arg ListMediaItemsParams) 
 }
 
 const listMediaStreamsByMediaID = `-- name: ListMediaStreamsByMediaID :many
-SELECT id, media_id, stream_index, stream_type, codec, profile, language, title, bit_depth, hdr_format, channels, is_forced, is_default, external_path FROM media_streams WHERE media_id = ? ORDER BY stream_type ASC, stream_index ASC
+SELECT id, media_id, stream_index, stream_type, codec, profile, language, title, bit_depth, hdr_format, channels, is_forced, is_default, external_path FROM media_streams
+WHERE media_id = ?
+ORDER BY CASE stream_type WHEN 'video' THEN 0 WHEN 'audio' THEN 1 ELSE 2 END ASC, stream_index ASC
 `
 
 func (q *Queries) ListMediaStreamsByMediaID(ctx context.Context, mediaID string) ([]MediaStream, error) {
