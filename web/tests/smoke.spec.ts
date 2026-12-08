@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('login flow, library rendering, search, and admin session monitor', async ({ page }) => {
 	await page.goto('/login');
 
-	await expect(page.getByText('Kalenda')).toBeVisible();
+	await expect(page.getByText('Kalenda.', { exact: true })).toBeVisible();
 	await page.fill('#login-username', process.env.KALENDA_ADMIN_USER || 'admin');
 	await page.fill('#login-password', process.env.KALENDA_ADMIN_PASS || 'kalenda123');
 	await page.click('button[type="submit"]');

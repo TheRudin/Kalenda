@@ -179,8 +179,10 @@ jobs:
       - name: Prepare APK filenames
         run: |
           mkdir -p release-assets
-          cp release-apks/app-tv/build/outputs/apk/debug/*.apk release-assets/kalenda-tv.apk
-          cp release-apks/app-mobile/build/outputs/apk/debug/*.apk release-assets/kalenda-mobile.apk
+          TV_APK=$(find release-apks -type f -name '*tv*.apk' | head -n 1)
+          MOBILE_APK=$(find release-apks -type f -name '*mobile*.apk' | head -n 1)
+          cp "$TV_APK" release-assets/kalenda-tv.apk
+          cp "$MOBILE_APK" release-assets/kalenda-mobile.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
