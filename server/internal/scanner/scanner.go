@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TheRudin/Kalenda/server/internal/db"
@@ -48,10 +49,14 @@ var (
 
 // ScanStats summarizes the outcome of a library scan.
 type ScanStats struct {
-	Scanned   int `json:"scanned"`
-	Skipped   int `json:"skipped"`
-	Errors    int `json:"errors"`
-	Subtitles int `json:"subtitles"`
+	Running     bool   `json:"running"`
+	TotalFiles  int    `json:"total_files"`
+	Processed   int    `json:"processed"`
+	Scanned     int    `json:"scanned"`
+	Skipped     int    `json:"skipped"`
+	Errors      int    `json:"errors"`
+	Subtitles   int    `json:"subtitles"`
+	CurrentFile string `json:"current_file,omitempty"`
 }
 
 // Scanner watches media directories via fsnotify and probes files using a parallel ffprobe worker pool.
@@ -65,13 +70,18 @@ type Scanner struct {
 	logger          *slog.Logger
 
 	trickplaySem chan struct{}
-	enrichSem    chan struct{}
+	scanning     atomic.Bool
+	statusMu     sync.RWMutex
+	lastStatus   ScanStats
 }
 
-// New creates a Scanner instance with bounded background concurrency for trickplay & metadata enrichment.
+// New creates a Scanner instance with bounded concurrency and crash-safe background scanning.
 func New(store *db.Store, scraper *metadata.Scraper, mediaDirs []string, imageCacheDir string, workers int, enableTrickplay bool, logger *slog.Logger) *Scanner {
 	if workers < 1 {
 		workers = 4
+	}
+	if workers > 4 {
+		workers = 4 // Protect HDD NAS / Unraid arrays & Docker pids-limit from I/O storms
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -84,13 +94,73 @@ func New(store *db.Store, scraper *metadata.Scraper, mediaDirs []string, imageCa
 		workers:         workers,
 		enableTrickplay: enableTrickplay,
 		logger:          logger,
-		trickplaySem:    make(chan struct{}, 1), // Max 1 concurrent ffmpeg trickplay worker (prevents OOM/pids-limit crashes)
-		enrichSem:       make(chan struct{}, 2), // Max 2 concurrent TMDB API requests
+		trickplaySem:    make(chan struct{}, 1),
 	}
 }
 
+// Status returns a live snapshot of the current or most recent library scan.
+func (s *Scanner) Status() ScanStats {
+	s.statusMu.RLock()
+	defer s.statusMu.RUnlock()
+	st := s.lastStatus
+	st.Running = s.scanning.Load()
+	return st
+}
+
+// StartAsync launches a single-flight background scan + metadata enrichment safely with panic recovery.
+// Returns true if a new scan started, or false if a scan is already running.
+func (s *Scanner) StartAsync() bool {
+	if !s.scanning.CompareAndSwap(false, true) {
+		return false
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error("recovered panic in background media scan", "panic", r)
+			}
+			s.scanning.Store(false)
+			s.statusMu.Lock()
+			s.lastStatus.Running = false
+			s.lastStatus.CurrentFile = ""
+			s.statusMu.Unlock()
+		}()
+		stats, err := s.runScanLocked(context.Background())
+		if err != nil {
+			s.logger.Warn("background scan error", "err", err)
+		} else {
+			s.logger.Info("background media scan complete",
+				"scanned", stats.Scanned, "skipped", stats.Skipped, "errors", stats.Errors, "subtitles", stats.Subtitles)
+		}
+		if s.scraper != nil {
+			s.statusMu.Lock()
+			s.lastStatus.CurrentFile = "Lade Cover & Metadaten…"
+			s.statusMu.Unlock()
+			enriched, failed := s.scraper.EnrichMissing(context.Background())
+			if enriched > 0 || failed > 0 {
+				s.logger.Info("background metadata enrichment complete", "enriched", enriched, "failed", failed)
+			}
+		}
+	}()
+	return true
+}
+
 // ScanAll walks all configured media directories and probes new or modified media files in parallel.
+// Enforces single-flight execution so overlapping scans can never exhaust CPU, RAM, or pids-limit.
 func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
+	if !s.scanning.CompareAndSwap(false, true) {
+		return s.Status(), nil
+	}
+	defer func() {
+		s.scanning.Store(false)
+		s.statusMu.Lock()
+		s.lastStatus.Running = false
+		s.lastStatus.CurrentFile = ""
+		s.statusMu.Unlock()
+	}()
+	return s.runScanLocked(ctx)
+}
+
+func (s *Scanner) runScanLocked(ctx context.Context) (ScanStats, error) {
 	var files []string
 	for _, root := range s.mediaDirs {
 		if _, err := os.Stat(root); err != nil {
@@ -111,6 +181,13 @@ func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
 		}
 	}
 
+	s.statusMu.Lock()
+	s.lastStatus = ScanStats{
+		Running:    true,
+		TotalFiles: len(files),
+	}
+	s.statusMu.Unlock()
+
 	jobs := make(chan string, len(files))
 	for _, f := range files {
 		jobs <- f
@@ -119,7 +196,7 @@ func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
 
 	var (
 		mu    sync.Mutex
-		stats ScanStats
+		stats = ScanStats{Running: true, TotalFiles: len(files)}
 		wg    sync.WaitGroup
 	)
 
@@ -132,12 +209,22 @@ func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					s.logger.Error("recovered panic in scanner worker", "panic", r)
+				}
+			}()
 			for path := range jobs {
 				if ctx.Err() != nil {
 					return
 				}
+				s.statusMu.Lock()
+				s.lastStatus.CurrentFile = filepath.Base(path)
+				s.statusMu.Unlock()
+
 				scanned, subs, err := s.ScanFile(ctx, path)
 				mu.Lock()
+				stats.Processed++
 				if err != nil {
 					stats.Errors++
 					s.logger.Warn("scan file failed", "path", path, "err", err)
@@ -147,12 +234,26 @@ func (s *Scanner) ScanAll(ctx context.Context) (ScanStats, error) {
 				} else {
 					stats.Skipped++
 				}
+				snapshot := stats
 				mu.Unlock()
+
+				s.statusMu.Lock()
+				s.lastStatus.Processed = snapshot.Processed
+				s.lastStatus.Scanned = snapshot.Scanned
+				s.lastStatus.Skipped = snapshot.Skipped
+				s.lastStatus.Errors = snapshot.Errors
+				s.lastStatus.Subtitles = snapshot.Subtitles
+				s.statusMu.Unlock()
 			}
 		}()
 	}
 
 	wg.Wait()
+	stats.Running = false
+	stats.CurrentFile = ""
+	s.statusMu.Lock()
+	s.lastStatus = stats
+	s.statusMu.Unlock()
 	return stats, nil
 }
 
@@ -199,6 +300,11 @@ func (s *Scanner) Watch(ctx context.Context) error {
 			return
 		}
 		timers[filePath] = time.AfterFunc(2*time.Second, func() {
+			defer func() {
+				if r := recover(); r != nil {
+					s.logger.Error("recovered panic in watch scan callback", "path", filePath, "panic", r)
+				}
+			}()
 			debounceMu.Lock()
 			delete(timers, filePath)
 			debounceMu.Unlock()
@@ -253,6 +359,9 @@ func (s *Scanner) ScanFile(ctx context.Context, filePath string) (bool, int, err
 		return false, 0, err
 	}
 	fileSize := stat.Size()
+	if fileSize == 0 {
+		return false, 0, fmt.Errorf("empty media file: %s", absPath)
+	}
 	fileMtime := stat.ModTime().Unix()
 
 	// Idempotency check: skip re-probing if file_size and file_mtime are identical
@@ -412,15 +521,13 @@ func (s *Scanner) ScanFile(ctx context.Context, filePath string) (bool, int, err
 		return false, 0, err
 	}
 
-	if s.scraper != nil {
-		go func(id string) {
-			s.enrichSem <- struct{}{}
-			defer func() { <-s.enrichSem }()
-			s.scraper.EnrichAsync(id)
-		}(persisted.ID)
-	}
 	if s.enableTrickplay && s.imageCacheDir != "" {
 		go func(id, fp string) {
+			defer func() {
+				if r := recover(); r != nil {
+					s.logger.Error("recovered panic in trickplay worker", "panic", r)
+				}
+			}()
 			s.trickplaySem <- struct{}{}
 			defer func() { <-s.trickplaySem }()
 			s.generateTrickplaySprite(id, fp)
@@ -430,14 +537,16 @@ func (s *Scanner) ScanFile(ctx context.Context, filePath string) (bool, int, err
 	return true, len(externalSubs), nil
 }
 
-// generateTrickplaySprite creates a compact JPEG/WebP preview sprite sheet for timeline scrubbing.
+// generateTrickplaySprite creates a compact WebP preview sprite sheet for timeline scrubbing with a strict timeout.
 func (s *Scanner) generateTrickplaySprite(mediaID, filePath string) {
 	if err := os.MkdirAll(s.imageCacheDir, 0o755); err != nil {
 		return
 	}
 	name := fmt.Sprintf("trickplay_%s.webp", mediaID)
 	outPath := filepath.Join(s.imageCacheDir, name)
-	cmd := exec.Command("ffmpeg",
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-y", "-hide_banner", "-loglevel", "error",
 		"-threads", "1",
 		"-skip_frame", "nokey",
@@ -499,7 +608,9 @@ type ffprobeStream struct {
 }
 
 func runFFprobe(ctx context.Context, filePath string) (ffprobeOutput, error) {
-	cmd := exec.CommandContext(ctx, "ffprobe",
+	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, "ffprobe",
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_format",

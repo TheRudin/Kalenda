@@ -67,7 +67,7 @@ func Load() Config {
 		AdminUser:       envOr("KALENDA_ADMIN_USER", "admin"),
 		AdminPass:       envOr("KALENDA_ADMIN_PASS", "kalenda123"),
 		ScanWorkers:     workers,
-		EnableTrickplay: envOr("KALENDA_ENABLE_TRICKPLAY", "true") == "true",
+		EnableTrickplay: envOr("KALENDA_ENABLE_TRICKPLAY", "false") == "true",
 		LogLevel:        envOr("KALENDA_LOG_LEVEL", "info"),
 	}
 }

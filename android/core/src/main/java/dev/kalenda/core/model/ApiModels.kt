@@ -13,10 +13,14 @@ data class HealthResponseDto(
 
 @Serializable
 data class ScanStatsDto(
+    val running: Boolean = false,
+    @SerialName("total_files") val totalFiles: Int = 0,
+    val processed: Int = 0,
     val scanned: Int = 0,
     val skipped: Int = 0,
     val errors: Int = 0,
-    val subtitles: Int = 0
+    val subtitles: Int = 0,
+    @SerialName("current_file") val currentFile: String = ""
 )
 
 @Serializable

@@ -1127,9 +1127,19 @@
             "readOnly": true,
             "type": "string"
           },
+          "current_file": {
+            "type": "string"
+          },
           "errors": {
             "format": "int64",
             "type": "integer"
+          },
+          "processed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean"
           },
           "scanned": {
             "format": "int64",
@@ -1142,9 +1152,16 @@
           "subtitles": {
             "format": "int64",
             "type": "integer"
+          },
+          "total_files": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
+          "running",
+          "total_files",
+          "processed",
           "scanned",
           "skipped",
           "errors",
@@ -2519,6 +2536,16 @@
               "description": "Bearer JWT access token",
               "type": "string"
             }
+          },
+          {
+            "description": "Run scan in background to avoid HTTP timeouts on large libraries",
+            "explode": false,
+            "in": "query",
+            "name": "async",
+            "schema": {
+              "description": "Run scan in background to avoid HTTP timeouts on large libraries",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2549,6 +2576,53 @@
           }
         ],
         "summary": "Trigger a parallel filesystem media scan (Admin)",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/scan/status": {
+      "get": {
+        "operationId": "getLibraryScanStatus",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStats"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get live media scan progress (Admin)",
         "tags": [
           "Library"
         ]

@@ -21,6 +21,9 @@
 	let webhooks = $state<WebhookItem[]>([]);
 
 	let scanStatus = $state('');
+	let scanRunning = $state(false);
+	let scanProcessed = $state(0);
+	let scanTotal = $state(0);
 	let backupStatus = $state('');
 	let enrichStatus = $state('');
 	let tmdbConfigured = $state(false);
@@ -28,6 +31,7 @@
 	let hookName = $state('');
 	let hookUrl = $state('');
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let scanPollTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function loadSessions() {
 		const { data } = await apiClient.GET('/api/v1/admin/sessions', {
@@ -50,16 +54,70 @@
 		webhooks = data?.webhooks ?? [];
 	}
 
-	async function triggerScan() {
-		scanStatus = 'Scanne Medien-Verzeichnisse mit ffprobe…';
-		const { data, error } = await apiClient.POST('/api/v1/library/scan', {
+	function applyScanProgress(data: {
+		running: boolean;
+		total_files: number;
+		processed: number;
+		scanned: number;
+		skipped: number;
+		errors: number;
+		subtitles: number;
+		current_file?: string;
+	}) {
+		scanRunning = data.running;
+		scanProcessed = data.processed;
+		scanTotal = data.total_files;
+
+		if (data.running) {
+			const progressText =
+				data.total_files > 0 ? `${data.processed} / ${data.total_files} Dateien` : 'Durchsuche Ordner…';
+			scanStatus = data.current_file
+				? `Scan läuft (${progressText}) · ${data.current_file}`
+				: `Scan läuft (${progressText})`;
+			startScanPolling();
+		} else {
+			stopScanPolling();
+			if (data.total_files > 0 || data.scanned > 0 || data.skipped > 0 || data.errors > 0) {
+				const errPart = data.errors > 0 ? `, ${data.errors} übersprungen/fehlerhaft` : '';
+				scanStatus = `Scan abgeschlossen: ${data.scanned} neu, ${data.skipped} unverändert, ${data.subtitles} Untertitel${errPart}.`;
+			}
+		}
+	}
+
+	async function pollScanStatus() {
+		const { data } = await apiClient.GET('/api/v1/library/scan/status', {
 			params: { header: authHeaders(session.accessToken) }
 		});
+		if (data) applyScanProgress(data);
+	}
+
+	function startScanPolling() {
+		if (scanPollTimer) return;
+		scanPollTimer = setInterval(pollScanStatus, 1500);
+	}
+
+	function stopScanPolling() {
+		if (!scanPollTimer) return;
+		clearInterval(scanPollTimer);
+		scanPollTimer = null;
+	}
+
+	async function triggerScan() {
+		if (scanRunning) return;
+		scanRunning = true;
+		scanStatus = 'Starte Medien-Scan im Hintergrund…';
+		const { data, error } = await apiClient.POST('/api/v1/library/scan', {
+			params: {
+				header: authHeaders(session.accessToken),
+				query: { async: true }
+			}
+		});
 		if (error || !data) {
-			scanStatus = 'Scan fehlgeschlagen.';
+			scanRunning = false;
+			scanStatus = 'Scan konnte nicht gestartet werden.';
 			return;
 		}
-		scanStatus = `Scan abgeschlossen: ${data.scanned} neu, ${data.skipped} unverändert, ${data.subtitles} externe Untertitel.`;
+		applyScanProgress(data);
 	}
 
 	async function triggerBackup() {
@@ -148,12 +206,13 @@
 			goto('/');
 			return;
 		}
-		await Promise.all([loadSessions(), loadWebhooks(), loadSettings()]);
+		await Promise.all([loadSessions(), loadWebhooks(), loadSettings(), pollScanStatus()]);
 		pollTimer = setInterval(loadSessions, 4000);
 	});
 
 	onDestroy(() => {
 		if (pollTimer) clearInterval(pollTimer);
+		stopScanPolling();
 	});
 </script>
 
@@ -166,8 +225,13 @@
 			</p>
 		</div>
 		<div class="flex flex-wrap gap-2.5">
-			<button type="button" onclick={triggerScan} class="kalenda-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold">
-				Bibliothek scannen
+			<button
+				type="button"
+				onclick={triggerScan}
+				disabled={scanRunning}
+				class="kalenda-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+			>
+				{scanRunning ? 'Scan läuft…' : 'Bibliothek scannen'}
 			</button>
 			<button
 				type="button"
@@ -180,8 +244,20 @@
 	</div>
 
 	{#if scanStatus || backupStatus}
-		<div class="kalenda-glass rounded-2xl p-4 text-xs text-purple-100 space-y-1 border-purple-400/35">
-			{#if scanStatus}<p>{scanStatus}</p>{/if}
+		<div class="kalenda-glass rounded-2xl p-4 text-xs text-purple-100 space-y-2 border-purple-400/35">
+			{#if scanStatus}
+				<div class="space-y-1.5">
+					<p class="font-medium">{scanStatus}</p>
+					{#if scanRunning}
+						<div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+							<div
+								class="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400 transition-all duration-300"
+								style="width: {scanTotal > 0 ? Math.max(8, Math.round((scanProcessed / scanTotal) * 100)) : 25}%"
+							></div>
+						</div>
+					{/if}
+				</div>
+			{/if}
 			{#if backupStatus}<p>{backupStatus}</p>{/if}
 		</div>
 	{/if}

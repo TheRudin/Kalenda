@@ -184,7 +184,9 @@ class KalendaApiClient(
     }
 
     suspend fun triggerLibraryScan(): ScanStatsDto {
-        return httpClient.post("$normalizedBase/api/v1/library/scan").body()
+        return httpClient.post("$normalizedBase/api/v1/library/scan") {
+            parameter("async", true)
+        }.body()
     }
 
     suspend fun negotiatePlayback(request: NegotiateRequest): NegotiateResponse {

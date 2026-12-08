@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TheRudin/Kalenda/server/internal/db"
@@ -45,6 +46,7 @@ type Scraper struct {
 	store         *db.Store
 	client        *http.Client
 	logger        *slog.Logger
+	enriching     atomic.Bool
 }
 
 // NewScraper creates a metadata scraper and restores any saved TMDB API key from SQLite.
@@ -263,7 +265,18 @@ func (s *Scraper) EnrichAsync(mediaID string) {
 }
 
 // EnrichMissing enriches all items in SQLite that are currently missing a poster or overview.
+// Protected by a single-flight guard and panic recovery so overlapping scans never crash or thrash.
 func (s *Scraper) EnrichMissing(ctx context.Context) (enriched int, failed int) {
+	if s == nil || s.store == nil || !s.enriching.CompareAndSwap(false, true) {
+		return 0, 0
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.logger.Error("recovered panic in metadata enrichment", "panic", r)
+		}
+		s.enriching.Store(false)
+	}()
+
 	items, err := s.store.ReadQueries().ListItemsMissingMetadata(ctx)
 	if err != nil {
 		return 0, 1

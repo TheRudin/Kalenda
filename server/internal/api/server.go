@@ -412,6 +412,11 @@ type ContinueWatchingInput struct {
 	Limit     int64  `query:"limit" default:"20" minimum:"1" maximum:"50"`
 }
 
+type ScanInput struct {
+	AuthHeader
+	Async bool `query:"async" doc:"Run scan in background to avoid HTTP timeouts on large libraries"`
+}
+
 type ScanResponse struct {
 	Body scanner.ScanStats
 }
@@ -1002,12 +1007,42 @@ func (s *Server) registerOpenAPIRoutes() {
 		return resp, nil
 	})
 
-	// Library: Scan
+	// Library: Scan (supports ?async=true for large Unraid libraries so HTTP never times out or stacks)
 	huma.Register(s.API, huma.Operation{
 		OperationID: "triggerLibraryScan",
 		Method:      http.MethodPost,
 		Path:        "/api/v1/library/scan",
 		Summary:     "Trigger a parallel filesystem media scan (Admin)",
+		Tags:        []string{"Library"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *ScanInput) (*ScanResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		if claims.Role != "admin" {
+			return nil, huma.Error403Forbidden("admin role required")
+		}
+		if input.Async {
+			s.scanner.StartAsync()
+			return &ScanResponse{Body: s.scanner.Status()}, nil
+		}
+		stats, err := s.scanner.ScanAll(ctx)
+		if err != nil {
+			return nil, huma.Error500InternalServerError("scan library", err)
+		}
+		if s.scraper != nil {
+			go s.scraper.EnrichMissing(context.Background())
+		}
+		return &ScanResponse{Body: stats}, nil
+	})
+
+	// Library: Live Scan Progress Status
+	huma.Register(s.API, huma.Operation{
+		OperationID: "getLibraryScanStatus",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/library/scan/status",
+		Summary:     "Get live media scan progress (Admin)",
 		Tags:        []string{"Library"},
 		Security:    []map[string][]string{{"bearerAuth": {}}},
 	}, func(ctx context.Context, input *AuthHeader) (*ScanResponse, error) {
@@ -1018,14 +1053,7 @@ func (s *Server) registerOpenAPIRoutes() {
 		if claims.Role != "admin" {
 			return nil, huma.Error403Forbidden("admin role required")
 		}
-		stats, err := s.scanner.ScanAll(ctx)
-		if err != nil {
-			return nil, huma.Error500InternalServerError("scan library", err)
-		}
-		if s.scraper != nil {
-			go s.scraper.EnrichMissing(context.Background())
-		}
-		return &ScanResponse{Body: stats}, nil
+		return &ScanResponse{Body: s.scanner.Status()}, nil
 	})
 
 	// Library: Enrich all missing covers & metadata

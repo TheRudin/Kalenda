@@ -278,6 +278,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/scan/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get live media scan progress (Admin) */
+        get: operations["getLibraryScanStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/series": {
         parameters: {
             query?: never;
@@ -799,14 +816,20 @@ export interface components {
              * @example https://example.com/schemas/ScanStats.json
              */
             readonly $schema?: string;
+            current_file?: string;
             /** Format: int64 */
             errors: number;
+            /** Format: int64 */
+            processed: number;
+            running: boolean;
             /** Format: int64 */
             scanned: number;
             /** Format: int64 */
             skipped: number;
             /** Format: int64 */
             subtitles: number;
+            /** Format: int64 */
+            total_files: number;
         };
         SeasonDTO: {
             episodes: components["schemas"]["MediaItemDTO"][] | null;
@@ -1535,6 +1558,41 @@ export interface operations {
         };
     };
     triggerLibraryScan: {
+        parameters: {
+            query?: {
+                /** @description Run scan in background to avoid HTTP timeouts on large libraries */
+                async?: boolean;
+            };
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanStats"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getLibraryScanStatus: {
         parameters: {
             query?: never;
             header?: {

@@ -375,7 +375,11 @@ fun KalendaTvRoot() {
                         scope.launch {
                             runCatching {
                                 val st = client.triggerLibraryScan()
-                                scanMessage = "Scan fertig: ${st.scanned} neu, ${st.skipped} unverändert."
+                                scanMessage = if (st.running) {
+                                    "Bibliothek-Scan läuft im Hintergrund…"
+                                } else {
+                                    "Scan fertig: ${st.scanned} neu, ${st.skipped} unverändert."
+                                }
                                 refreshLibrary(client, activeProfile)
                             }
                         }
@@ -415,10 +419,14 @@ fun KalendaTvRoot() {
                     scanMessage = scanMessage,
                     onScan = {
                         scope.launch {
-                            scanMessage = "Scanne Medien-Verzeichnisse…"
+                            scanMessage = "Starte Medien-Scan…"
                             runCatching {
                                 val st = client.triggerLibraryScan()
-                                scanMessage = "Scan abgeschlossen: ${st.scanned} neu, ${st.skipped} unverändert, ${st.subtitles} Untertitel."
+                                scanMessage = if (st.running) {
+                                    "Scan läuft im Hintergrund (${st.processed}/${st.totalFiles}). Neue Titel erscheinen automatisch."
+                                } else {
+                                    "Scan abgeschlossen: ${st.scanned} neu, ${st.skipped} unverändert, ${st.subtitles} Untertitel."
+                                }
                                 refreshLibrary(client, activeProfile)
                             }.onFailure {
                                 scanMessage = "Scan fehlgeschlagen: ${it.message}"

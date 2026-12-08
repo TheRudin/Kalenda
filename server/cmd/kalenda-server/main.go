@@ -53,18 +53,14 @@ func main() {
 	}
 	debug.FreeOSMemory()
 
-	// Background initial media scan + automatic metadata/cover enrichment + fsnotify live watcher
+	// Background initial media scan (single-flight, panic-safe) + fsnotify live watcher
+	scan.StartAsync()
 	go func() {
-		stats, err := scan.ScanAll(ctx)
-		if err != nil {
-			logger.Warn("initial scan error", "err", err)
-		} else {
-			logger.Info("initial media scan complete", "scanned", stats.Scanned, "skipped", stats.Skipped, "subtitles", stats.Subtitles)
-		}
-		enriched, failed := scraper.EnrichMissing(ctx)
-		if enriched > 0 || failed > 0 {
-			logger.Info("automatic metadata & cover enrichment complete", "enriched", enriched, "failed", failed)
-		}
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error("recovered panic in filesystem watcher", "panic", r)
+			}
+		}()
 		if err := scan.Watch(ctx); err != nil && ctx.Err() == nil {
 			logger.Warn("filesystem watcher exited", "err", err)
 		}
@@ -72,6 +68,11 @@ func main() {
 
 	// Automated daily online SQLite backup
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error("recovered panic in scheduled backup", "panic", r)
+			}
+		}()
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
