@@ -3,34 +3,58 @@ package dev.kalenda.tv
 import android.os.Bundle
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.tv.material3.*
+import coil3.compose.AsyncImage
 import dev.kalenda.core.model.*
 import dev.kalenda.core.network.KalendaApiClient
+import dev.kalenda.core.network.TokenState
 import dev.kalenda.core.player.KalendaPlayerFactory
 import dev.kalenda.core.player.SubtitleDelayCalculator
+import dev.kalenda.core.storage.KalendaPreferences
+import dev.kalenda.core.storage.StoredSession
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private val KalendaObsidian = Color(0xFF07050E)
-private val KalendaSurface = Color(0xFF130D24)
-private val KalendaPurple = Color(0xFFA855F7)
+private enum class TvSection { HOME, MOVIES, SERIES, PROFILES, SETTINGS }
 
 class MainTvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,135 +62,1012 @@ class MainTvActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = KalendaPurple,
-                    background = KalendaObsidian,
-                    surface = KalendaSurface,
-                    onBackground = Color.White,
-                    onSurface = Color.White
+                    primary = KalendaColors.Purple,
+                    secondary = KalendaColors.Indigo,
+                    background = KalendaColors.Canvas,
+                    surface = KalendaColors.SurfaceDeep,
+                    onBackground = KalendaColors.TextPrimary,
+                    onSurface = KalendaColors.TextPrimary
                 )
             ) {
-                KalendaTvApp()
+                KalendaTvRoot()
             }
         }
     }
 }
 
 @Composable
-fun KalendaTvApp() {
+fun KalendaTvRoot() {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val apiClient = remember { KalendaApiClient(baseUrl = "http://192.168.1.10:8096") }
-    var items by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    val prefs = remember { KalendaPreferences(context) }
+
+    var booted by remember { mutableStateOf(false) }
+    var stored by remember { mutableStateOf(StoredSession()) }
+    var apiClient by remember { mutableStateOf<KalendaApiClient?>(null) }
+
+    var section by remember { mutableStateOf(TvSection.HOME) }
+    var allItems by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    var continueWatching by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    var profiles by remember { mutableStateOf<List<ProfileDto>>(emptyList()) }
+    var activeProfile by remember { mutableStateOf<ProfileDto?>(null) }
+    var loadingLibrary by remember { mutableStateOf(false) }
+    var libraryError by remember { mutableStateOf<String?>(null) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+
+    var selectedDetail by remember { mutableStateOf<MediaItemDto?>(null) }
     var activePlayback by remember { mutableStateOf<Pair<MediaItemDto, NegotiateResponse>?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose { apiClient.close() }
+    suspend fun refreshLibrary(client: KalendaApiClient, profile: ProfileDto?) {
+        loadingLibrary = true
+        libraryError = null
+        try {
+            val pid = profile?.id
+            allItems = client.listLibraryItems(profileId = pid)
+            continueWatching = if (!pid.isNullOrBlank()) client.listContinueWatching(pid) else emptyList()
+        } catch (e: Exception) {
+            libraryError = "Bibliothek konnte nicht geladen werden: ${e.message}"
+        } finally {
+            loadingLibrary = false
+        }
+    }
+
+    fun startPlayback(client: KalendaApiClient, media: MediaItemDto) {
+        scope.launch {
+            libraryError = null
+            try {
+                val neg = client.negotiatePlayback(
+                    NegotiateRequest(
+                        mediaId = media.id,
+                        profileId = activeProfile?.id.orEmpty(),
+                        startSeconds = if (media.positionMs > 5000 && !media.isWatched) media.positionMs / 1000.0 else 0.0,
+                        capabilities = KalendaPlayerFactory.HomaticsTvCapabilities
+                    )
+                )
+                activePlayback = media to neg
+            } catch (e: Exception) {
+                libraryError = "Playback-Start fehlgeschlagen: ${e.message}"
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        stored = prefs.session.first()
+        if (stored.accessToken.isNotBlank()) {
+            val client = KalendaApiClient(
+                baseUrl = stored.serverUrl,
+                initialTokens = TokenState(stored.accessToken, stored.refreshToken)
+            )
+            try {
+                val loadedProfiles = client.loadMe()
+                val chosen = loadedProfiles.find { it.id == stored.activeProfileId } ?: loadedProfiles.firstOrNull()
+                if (chosen != null) client.selectProfile(chosen)
+                profiles = loadedProfiles
+                activeProfile = chosen
+                apiClient = client
+                refreshLibrary(client, chosen)
+            } catch (_: Exception) {
+                client.close()
+                prefs.clearTokens()
+                apiClient = null
+            }
+        }
+        booted = true
+    }
+
+    DisposableEffect(apiClient) {
+        onDispose { apiClient?.close() }
+    }
+
+    if (!booted) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(KalendaColors.Canvas),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                KalendaBrandHeader(iconSize = 68.dp, subtitle = "Starte Heimkino…")
+                CircularProgressIndicator(color = KalendaColors.Purple, strokeWidth = 3.dp)
+            }
+        }
+        return
+    }
+
+    val client = apiClient
+    if (client == null) {
+        TvLoginScreen(
+            initialServerUrl = stored.serverUrl,
+            initialUsername = stored.username,
+            onAuthenticated = { url, user, auth ->
+                scope.launch {
+                    val chosen = auth.profiles.firstOrNull()
+                    prefs.saveSession(
+                        serverUrl = url,
+                        accessToken = auth.accessToken,
+                        refreshToken = auth.refreshToken,
+                        username = user,
+                        activeProfileId = chosen?.id.orEmpty()
+                    )
+                    stored = StoredSession(url, auth.accessToken, auth.refreshToken, user, chosen?.id.orEmpty())
+                    val newClient = KalendaApiClient(
+                        baseUrl = url,
+                        initialTokens = TokenState(auth.accessToken, auth.refreshToken)
+                    )
+                    if (chosen != null) newClient.selectProfile(chosen)
+                    profiles = auth.profiles
+                    activeProfile = chosen
+                    apiClient = newClient
+                    section = TvSection.HOME
+                    refreshLibrary(newClient, chosen)
+                }
+            }
+        )
+        return
     }
 
     val playback = activePlayback
     if (playback != null) {
         TvCinemaPlayerScreen(
-            apiClient = apiClient,
+            apiClient = client,
+            profileId = activeProfile?.id.orEmpty(),
             item = playback.first,
             negotiated = playback.second,
-            onExit = { activePlayback = null }
+            onExit = {
+                activePlayback = null
+                scope.launch { refreshLibrary(client, activeProfile) }
+            }
         )
-    } else {
+        return
+    }
+
+    val detail = selectedDetail
+    if (detail != null) {
+        TvMediaDetailScreen(
+            apiClient = client,
+            item = detail,
+            onPlay = { startPlayback(client, detail) },
+            onToggleWatched = {
+                scope.launch {
+                    val nextWatched = !detail.isWatched
+                    runCatching {
+                        client.syncProgress(
+                            ProgressRequest(
+                                profileId = activeProfile?.id.orEmpty(),
+                                mediaId = detail.id,
+                                positionMs = if (nextWatched) detail.durationMs else 0L,
+                                isWatched = nextWatched
+                            )
+                        )
+                        selectedDetail = detail.copy(
+                            isWatched = nextWatched,
+                            positionMs = if (nextWatched) detail.durationMs else 0L
+                        )
+                        refreshLibrary(client, activeProfile)
+                    }
+                }
+            },
+            onBack = { selectedDetail = null }
+        )
+        return
+    }
+
+    // Main 10-Foot Cinema Shell: Left Glass Nav Rail + Right Content Stage
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF1D0F3A), KalendaColors.Canvas),
+                    radius = 1500f
+                )
+            )
+    ) {
+        // Left Navigation Rail
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF21113F), KalendaObsidian),
-                        radius = 1200f
-                    )
-                )
-                .padding(horizontal = 48.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+                .width(220.dp)
+                .fillMaxHeight()
+                .background(Color(0xE60B0717))
+                .border(1.dp, KalendaColors.BorderSubtle)
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text(
-                    text = "Kalenda.",
-                    fontSize = 36.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                KalendaBrandHeader(
+                    iconSize = 38.dp,
+                    showWordmark = true,
+                    modifier = Modifier.padding(bottom = 18.dp, start = 4.dp)
                 )
-                Text(
-                    text = "4K HDR DIRECT-PLAY · ANDROID TV",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KalendaPurple
-                )
+
+                TvNavPill("⌂", "Startseite", section == TvSection.HOME) { section = TvSection.HOME }
+                TvNavPill("▶", "Filme", section == TvSection.MOVIES) { section = TvSection.MOVIES }
+                TvNavPill("▤", "Serien", section == TvSection.SERIES) { section = TvSection.SERIES }
+                TvNavPill("●", "Profile", section == TvSection.PROFILES) { section = TvSection.PROFILES }
+                TvNavPill("⚙", "Einstellungen", section == TvSection.SETTINGS) { section = TvSection.SETTINGS }
             }
 
-            if (items.isEmpty()) {
-                Text(
-                    text = "Homatics Box R 4K Plus Ready · HEVC 10-Bit · HDR10/DV · TrueHD Atmos / DTS:X Passthrough",
-                    color = Color(0xFFB4A9CC),
-                    fontSize = 16.sp
-                )
-                Button(onClick = {
-                    scope.launch {
-                        runCatching {
-                            apiClient.login("admin", "kalenda123")
-                            items = apiClient.listLibraryItems()
-                        }
+            // Active Profile Chip at bottom of rail
+            activeProfile?.let { prof ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(KalendaColors.SurfaceCard)
+                        .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(parseHexColor(prof.avatarColor)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = prof.name.take(1).uppercase(),
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp
+                        )
                     }
-                }) {
-                    Text("Mit Kalenda-Server verbinden")
+                    Column {
+                        Text(
+                            text = prof.name,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "FSK ≤ ${prof.maxFsk}",
+                            color = KalendaColors.PurpleLight,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
-            } else {
-                Text(
-                    text = "Bibliothek",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    items(items, key = { it.id }) { media ->
-                        Card(
-                            onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        val neg = apiClient.negotiatePlayback(
-                                            NegotiateRequest(
-                                                mediaId = media.id,
-                                                profileId = apiClient.profileState.value.activeProfile?.id.orEmpty(),
-                                                startSeconds = media.positionMs / 1000.0,
-                                                capabilities = KalendaPlayerFactory.HomaticsTvCapabilities
-                                            )
-                                        )
-                                        activePlayback = media to neg
-                                    }
-                                }
-                            },
-                            modifier = Modifier.size(width = 210.dp, height = 300.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(KalendaSurface)
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.BottomStart
-                            ) {
-                                Column {
-                                    Text(
-                                        text = media.title,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 2
-                                    )
-                                    Text(
-                                        text = "${media.width}x${media.height} · ${media.container.uppercase()}",
-                                        fontSize = 12.sp,
-                                        color = KalendaPurple
-                                    )
-                                }
+            }
+        }
+
+        // Right Cinema Stage
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            when (section) {
+                TvSection.HOME -> TvHomeStage(
+                    apiClient = client,
+                    allItems = allItems,
+                    continueWatching = continueWatching,
+                    loading = loadingLibrary,
+                    errorMsg = libraryError,
+                    onPlay = { startPlayback(client, it) },
+                    onOpenDetail = { selectedDetail = it },
+                    onTriggerScan = {
+                        scope.launch {
+                            runCatching {
+                                val st = client.triggerLibraryScan()
+                                scanMessage = "Scan fertig: ${st.scanned} neu, ${st.skipped} unverändert."
+                                refreshLibrary(client, activeProfile)
                             }
                         }
                     }
+                )
+
+                TvSection.MOVIES -> TvGridStage(
+                    apiClient = client,
+                    title = "Filme",
+                    items = allItems.filter { it.type == "movie" },
+                    onOpenDetail = { selectedDetail = it }
+                )
+
+                TvSection.SERIES -> TvGridStage(
+                    apiClient = client,
+                    title = "Serien & Episoden",
+                    items = allItems.filter { it.type == "episode" },
+                    onOpenDetail = { selectedDetail = it }
+                )
+
+                TvSection.PROFILES -> TvProfilesStage(
+                    profiles = profiles,
+                    activeProfile = activeProfile,
+                    onSelect = { prof ->
+                        scope.launch {
+                            activeProfile = prof
+                            client.selectProfile(prof)
+                            prefs.setActiveProfileId(prof.id)
+                            section = TvSection.HOME
+                            refreshLibrary(client, prof)
+                        }
+                    }
+                )
+
+                TvSection.SETTINGS -> TvSettingsStage(
+                    serverUrl = stored.serverUrl,
+                    username = stored.username,
+                    scanMessage = scanMessage,
+                    onScan = {
+                        scope.launch {
+                            scanMessage = "Scanne Medien-Verzeichnisse…"
+                            runCatching {
+                                val st = client.triggerLibraryScan()
+                                scanMessage = "Scan abgeschlossen: ${st.scanned} neu, ${st.skipped} unverändert, ${st.subtitles} Untertitel."
+                                refreshLibrary(client, activeProfile)
+                            }.onFailure {
+                                scanMessage = "Scan fehlgeschlagen: ${it.message}"
+                            }
+                        }
+                    },
+                    onRefresh = { scope.launch { refreshLibrary(client, activeProfile) } },
+                    onLogout = {
+                        scope.launch {
+                            prefs.clearTokens()
+                            apiClient?.close()
+                            apiClient = null
+                            allItems = emptyList()
+                            continueWatching = emptyList()
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHomeStage(
+    apiClient: KalendaApiClient,
+    allItems: List<MediaItemDto>,
+    continueWatching: List<MediaItemDto>,
+    loading: Boolean,
+    errorMsg: String?,
+    onPlay: (MediaItemDto) -> Unit,
+    onOpenDetail: (MediaItemDto) -> Unit,
+    onTriggerScan: () -> Unit
+) {
+    var focusedItem by remember(allItems, continueWatching) {
+        mutableStateOf(continueWatching.firstOrNull() ?: allItems.firstOrNull())
+    }
+    val movies = remember(allItems) { allItems.filter { it.type == "movie" } }
+    val episodes = remember(allItems) { allItems.filter { it.type == "episode" } }
+
+    if (loading && allItems.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = KalendaColors.Purple)
+        }
+        return
+    }
+
+    if (allItems.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 580.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(KalendaColors.SurfaceGlass)
+                    .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(24.dp))
+                    .padding(34.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_kalenda_elephant),
+                    contentDescription = null,
+                    modifier = Modifier.size(64.dp)
+                )
+                Text(
+                    text = "Verbunden! Bibliothek ist noch leer",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = errorMsg ?: "Lege Filme oder Serien in deinen Unraid-Medienordner und starte einen Scan.",
+                    color = KalendaColors.TextSecondary,
+                    fontSize = 14.sp
+                )
+                TvActionButton(label = "Bibliothek jetzt scannen", primary = true, onClick = onTriggerScan)
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 42.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp)
+    ) {
+        // Dynamic Cinematic Hero Spotlight
+        focusedItem?.let { hero ->
+            item(key = "hero") {
+                TvHeroBanner(
+                    apiClient = apiClient,
+                    item = hero,
+                    onPlay = { onPlay(hero) },
+                    onDetails = { onOpenDetail(hero) }
+                )
+            }
+        }
+
+        if (!errorMsg.isNullOrBlank()) {
+            item {
+                Text(
+                    text = errorMsg,
+                    color = KalendaColors.Rose,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 36.dp)
+                )
+            }
+        }
+
+        if (continueWatching.isNotEmpty()) {
+            item(key = "rail_cw") {
+                TvMediaRail(
+                    apiClient = apiClient,
+                    title = "Weiterschauen",
+                    items = continueWatching,
+                    onFocusItem = { focusedItem = it },
+                    onClickItem = onOpenDetail
+                )
+            }
+        }
+
+        if (movies.isNotEmpty()) {
+            item(key = "rail_movies") {
+                TvMediaRail(
+                    apiClient = apiClient,
+                    title = "Filme (${movies.size})",
+                    items = movies,
+                    onFocusItem = { focusedItem = it },
+                    onClickItem = onOpenDetail
+                )
+            }
+        }
+
+        if (episodes.isNotEmpty()) {
+            item(key = "rail_series") {
+                TvMediaRail(
+                    apiClient = apiClient,
+                    title = "Serien & Episoden (${episodes.size})",
+                    items = episodes,
+                    onFocusItem = { focusedItem = it },
+                    onClickItem = onOpenDetail
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvHeroBanner(
+    apiClient: KalendaApiClient,
+    item: MediaItemDto,
+    onPlay: () -> Unit,
+    onDetails: () -> Unit
+) {
+    val videoStream = item.streams.firstOrNull { it.streamType == "video" }
+    val audioStream = item.streams.firstOrNull { it.streamType == "audio" }
+    val backdropUrl = apiClient.resolveAbsoluteUrl(item.backdropPath.ifBlank { item.posterPath })
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(310.dp)
+            .background(KalendaColors.SurfaceDeep)
+    ) {
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // Cinematic Left & Bottom Gradient Vignette
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(KalendaColors.Canvas, Color(0xCC090612), Color(0x22090612))
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0x6606040D), KalendaColors.Canvas)
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.75f)
+                .padding(horizontal = 36.dp, vertical = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TechBadge("DIRECT PLAY", KalendaColors.Emerald)
+                val res = resolutionLabel(item.height)
+                if (res.isNotBlank()) TechBadge(res, KalendaColors.Purple, filled = true)
+                if (videoStream != null && videoStream.hdrFormat.isNotBlank() && videoStream.hdrFormat != "SDR") {
+                    TechBadge(videoStream.hdrFormat.replace("_", " "), KalendaColors.Indigo)
+                }
+                if (audioStream != null && audioStream.codec.isNotBlank()) {
+                    TechBadge(audioStream.codec.uppercase(), KalendaColors.PurpleLight)
+                }
+                if (item.fskRating > 0) TechBadge("FSK ${item.fskRating}", KalendaColors.TextMuted)
+            }
+
+            Text(
+                text = item.title,
+                color = Color.White,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            val metaLine = buildList {
+                if (item.year > 0) add(item.year.toString())
+                val dur = formatDuration(item.durationMs)
+                if (dur.isNotBlank()) add(dur)
+                if (item.container.isNotBlank()) add(item.container.uppercase())
+            }.joinToString("  ·  ")
+
+            if (metaLine.isNotBlank()) {
+                Text(text = metaLine, color = KalendaColors.PurpleLight, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                text = item.overview.ifBlank { "Zero-Copy 4K-HEVC-10-Bit-Streaming direkt von deinem Kalenda-Server." },
+                color = KalendaColors.TextSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                TvActionButton(
+                    label = if (item.positionMs > 5000 && !item.isWatched) "▶  Weiterschauen" else "▶  Jetzt abspielen",
+                    primary = true,
+                    onClick = onPlay
+                )
+                TvActionButton(
+                    label = "Details & Spuren",
+                    primary = false,
+                    onClick = onDetails
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvMediaRail(
+    apiClient: KalendaApiClient,
+    title: String,
+    items: List<MediaItemDto>,
+    onFocusItem: (MediaItemDto) -> Unit,
+    onClickItem: (MediaItemDto) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(KalendaColors.Purple))
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            items(items, key = { it.id }) { media ->
+                TvPosterCard(
+                    apiClient = apiClient,
+                    item = media,
+                    onFocused = { onFocusItem(media) },
+                    onClick = { onClickItem(media) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvPosterCard(
+    apiClient: KalendaApiClient,
+    item: MediaItemDto,
+    onFocused: () -> Unit,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.07f else 1f, label = "cardScale")
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) KalendaColors.BorderFocus else KalendaColors.BorderSubtle,
+        label = "cardBorder"
+    )
+    val posterUrl = apiClient.resolveAbsoluteUrl(item.posterPath)
+    val videoStream = item.streams.firstOrNull { it.streamType == "video" }
+    val progress = if (item.durationMs > 0 && item.positionMs > 0) {
+        (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Column(
+        modifier = Modifier
+            .width(164.dp)
+            .scale(scale)
+            .clip(RoundedCornerShape(16.dp))
+            .background(KalendaColors.SurfaceCard)
+            .border(if (focused) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(226.dp)
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF241345), Color(0xFF100A20)))
+                )
+        ) {
+            if (posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = posterUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_kalenda_elephant),
+                        contentDescription = null,
+                        modifier = Modifier.size(54.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = item.container.uppercase(),
+                        color = KalendaColors.PurpleLight.copy(alpha = 0.7f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp
+                    )
+                }
+            }
+
+            // Top-left Resolution / HDR badge
+            Row(
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val res = resolutionLabel(item.height)
+                if (res.isNotBlank()) TechBadge(res, Color.Black, filled = true)
+                if (videoStream != null && videoStream.hdrFormat != "SDR" && videoStream.hdrFormat.isNotBlank()) {
+                    TechBadge(videoStream.hdrFormat.replace("_", " "), KalendaColors.Purple, filled = true)
+                }
+            }
+
+            if (progress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.2f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress)
+                            .background(Brush.horizontalGradient(listOf(KalendaColors.PurpleLight, KalendaColors.Indigo)))
+                    )
+                }
+            }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = item.title,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = listOfNotNull(
+                    item.year.takeIf { it > 0 }?.toString(),
+                    formatDuration(item.durationMs).takeIf { it.isNotBlank() }
+                ).joinToString(" · ").ifBlank { item.container.uppercase() },
+                color = KalendaColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvGridStage(
+    apiClient: KalendaApiClient,
+    title: String,
+    items: List<MediaItemDto>,
+    onOpenDetail: (MediaItemDto) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(text = title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+        if (items.isEmpty()) {
+            Text("Keine Einträge in dieser Kategorie.", color = KalendaColors.TextSecondary, fontSize = 15.sp)
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 166.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(bottom = 36.dp)
+            ) {
+                items(items, key = { it.id }) { media ->
+                    TvPosterCard(
+                        apiClient = apiClient,
+                        item = media,
+                        onFocused = {},
+                        onClick = { onOpenDetail(media) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvProfilesStage(
+    profiles: List<ProfileDto>,
+    activeProfile: ProfileDto?,
+    onSelect: (ProfileDto) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(36.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Text("Wer schaut gerade?", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Text(
+            "Jedes Profil steuert FSK-Freigabe, Weiterschauen-Fortschritt und automatische Tonspur-/Untertitel-Auswahl.",
+            color = KalendaColors.TextSecondary,
+            fontSize = 14.sp
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            items(profiles, key = { it.id }) { prof ->
+                var focused by remember { mutableStateOf(false) }
+                val isCurrent = activeProfile?.id == prof.id
+                Column(
+                    modifier = Modifier
+                        .width(210.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(KalendaColors.SurfaceCard)
+                        .border(
+                            if (focused) 2.5.dp else 1.5.dp,
+                            when {
+                                focused -> Color.White
+                                isCurrent -> KalendaColors.Purple
+                                else -> KalendaColors.BorderSubtle
+                            },
+                            RoundedCornerShape(20.dp)
+                        )
+                        .onFocusChanged { focused = it.isFocused }
+                        .focusable()
+                        .clickable { onSelect(prof) }
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(70.dp)
+                            .clip(CircleShape)
+                            .background(parseHexColor(prof.avatarColor)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(prof.name.take(1).uppercase(), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    }
+                    Text(prof.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    TechBadge("FSK ≤ ${prof.maxFsk}", if (isCurrent) KalendaColors.Purple else KalendaColors.Indigo, filled = isCurrent)
+                    Text(
+                        "Audio: ${prof.prefAudioLang.uppercase()} · Sub: ${prof.prefSubLang.uppercase()}",
+                        color = KalendaColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSettingsStage(
+    serverUrl: String,
+    username: String,
+    scanMessage: String?,
+    onScan: () -> Unit,
+    onRefresh: () -> Unit,
+    onLogout: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(36.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text("Einstellungen & Server", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.75f)
+                .clip(RoundedCornerShape(20.dp))
+                .background(KalendaColors.SurfaceGlass)
+                .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(20.dp))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Verbundener Server", color = KalendaColors.PurpleLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(serverUrl, color = Color.White, fontSize = 18.sp, fontFamily = FontFamily.Monospace)
+            Text("Angemeldet als: $username · Direct-Play-First (SurfaceView HDR / 24p)", color = KalendaColors.TextSecondary, fontSize = 13.sp)
+        }
+
+        if (!scanMessage.isNullOrBlank()) {
+            Text(scanMessage, color = KalendaColors.Emerald, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            TvActionButton(label = "Bibliothek scannen", primary = true, onClick = onScan)
+            TvActionButton(label = "Neu laden", primary = false, onClick = onRefresh)
+            TvActionButton(label = "Server wechseln / Abmelden", primary = false, onClick = onLogout)
+        }
+    }
+}
+
+@Composable
+private fun TvMediaDetailScreen(
+    apiClient: KalendaApiClient,
+    item: MediaItemDto,
+    onPlay: () -> Unit,
+    onToggleWatched: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val backdropUrl = apiClient.resolveAbsoluteUrl(item.backdropPath.ifBlank { item.posterPath })
+    val posterUrl = apiClient.resolveAbsoluteUrl(item.posterPath)
+
+    Box(modifier = Modifier.fillMaxSize().background(KalendaColors.Canvas)) {
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(listOf(KalendaColors.Canvas, Color(0xE6080512), Color(0x99080512)))
+            )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxSize().padding(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(36.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Poster
+            Box(
+                modifier = Modifier
+                    .width(230.dp)
+                    .height(340.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(KalendaColors.SurfaceCard)
+                    .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (posterUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = posterUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_kalenda_elephant),
+                        contentDescription = null,
+                        modifier = Modifier.size(88.dp)
+                    )
+                }
+            }
+
+            // Metadata & Streams
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val res = resolutionLabel(item.height)
+                    if (res.isNotBlank()) TechBadge(res, KalendaColors.Purple, filled = true)
+                    TechBadge(item.container.uppercase(), KalendaColors.Indigo)
+                    if (item.fskRating > 0) TechBadge("FSK ${item.fskRating}", KalendaColors.TextMuted)
+                }
+
+                Text(text = item.title, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
+
+                Text(
+                    text = item.overview.ifBlank { "Bereit für Zero-Copy 4K HDR Direct Play auf deinem Fernseher." },
+                    color = KalendaColors.TextSecondary,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Streams breakdown
+                if (item.streams.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item.streams.take(5).forEach { st ->
+                            val label = when (st.streamType) {
+                                "video" -> "${st.codec.uppercase()} ${st.bitDepth}b ${st.hdrFormat}"
+                                "audio" -> "${st.codec.uppercase()} ${st.channels}ch (${st.language.uppercase()})"
+                                else -> "SUB ${st.language.uppercase()}"
+                            }
+                            TechBadge(label, KalendaColors.SurfaceCard)
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(top = 8.dp)
+                ) {
+                    TvActionButton(
+                        label = if (item.positionMs > 5000 && !item.isWatched) "▶  Weiterschauen" else "▶  Jetzt abspielen",
+                        primary = true,
+                        onClick = onPlay
+                    )
+                    TvActionButton(
+                        label = if (item.isWatched) "✓ Gesehen" else "Als gesehen markieren",
+                        primary = false,
+                        onClick = onToggleWatched
+                    )
+                    TvActionButton(label = "← Zurück", primary = false, onClick = onBack)
                 }
             }
         }
@@ -176,48 +1077,79 @@ fun KalendaTvApp() {
 @Composable
 fun TvCinemaPlayerScreen(
     apiClient: KalendaApiClient,
+    profileId: String,
     item: MediaItemDto,
     negotiated: NegotiateResponse,
     onExit: () -> Unit
 ) {
+    BackHandler(onBack = onExit)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var showStats by remember { mutableStateOf(true) }
+    var showHud by remember { mutableStateOf(true) }
+    var showStats by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableLongStateOf(item.positionMs) }
+    var durationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(1L)) }
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
 
     val exoPlayer = remember {
         KalendaPlayerFactory.createExoPlayer(context).apply {
             setMediaItem(KalendaPlayerFactory.buildMediaItem(apiClient.resolveAbsoluteUrl(negotiated.streamUrl)))
             prepare()
+            if (item.positionMs > 5000 && !item.isWatched && negotiated.decision.mode == "DIRECT_PLAY") {
+                seekTo(item.positionMs)
+            }
             playWhenReady = true
         }
     }
 
-    // 10-second Progress Sync Loop
+    // 1-second UI position update & 10-second server progress sync
     LaunchedEffect(item.id) {
+        var tick = 0
         while (true) {
-            delay(10_000L)
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration.coerceAtLeast(1L)
-            runCatching {
-                apiClient.syncProgress(
-                    ProgressRequest(
-                        profileId = apiClient.profileState.value.activeProfile?.id.orEmpty(),
-                        mediaId = item.id,
-                        positionMs = pos,
-                        isWatched = pos.toDouble() / dur.toDouble() >= 0.92
+            delay(1_000L)
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
+            isPlaying = exoPlayer.isPlaying
+            tick++
+            if (tick % 10 == 0) {
+                runCatching {
+                    apiClient.syncProgress(
+                        ProgressRequest(
+                            profileId = profileId,
+                            mediaId = item.id,
+                            positionMs = positionMs,
+                            isWatched = positionMs.toDouble() / durationMs.toDouble() >= 0.92
+                        )
                     )
-                )
+                }
             }
         }
     }
 
     DisposableEffect(negotiated.sessionId) {
         onDispose {
+            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             exoPlayer.release()
-            scope.launch { runCatching { apiClient.stopHlsSession(negotiated.sessionId) } }
+            scope.launch {
+                runCatching {
+                    apiClient.syncProgress(
+                        ProgressRequest(
+                            profileId = profileId,
+                            mediaId = item.id,
+                            positionMs = finalPos,
+                            isWatched = finalPos.toDouble() / durationMs.toDouble() >= 0.92,
+                            event = "playback.stop"
+                        )
+                    )
+                    apiClient.stopHlsSession(negotiated.sessionId)
+                }
+            }
         }
     }
+
+    val inIntro = item.introEndMs > item.introStartMs && positionMs in item.introStartMs until item.introEndMs
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Mandatory SurfaceView for HDR10/HDR10+/Dolby Vision & 24p Frame-Rate-Matching
@@ -230,19 +1162,110 @@ fun TvCinemaPlayerScreen(
             }
         )
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Button(onClick = onExit) { Text("Beenden") }
-            Button(onClick = { showStats = !showStats }) { Text("Stats for Nerds") }
-            Button(onClick = { subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, -100) }) {
-                Text("Sub -100ms")
+        if (showHud) {
+            // Top bar
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                    .padding(24.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TechBadge(
+                            negotiated.decision.mode.replace("_", " "),
+                            if (negotiated.decision.mode == "DIRECT_PLAY") KalendaColors.Emerald else KalendaColors.Purple
+                        )
+                        if (negotiated.decision.toneMapHdrToSdr) TechBadge("HDR→SDR", KalendaColors.Amber)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvActionButton(label = if (showStats) "Stats aus" else "Stats for Nerds", primary = false) {
+                        showStats = !showStats
+                    }
+                    TvActionButton(label = "HUD ausblenden", primary = false) { showHud = false }
+                    TvActionButton(label = "Beenden", primary = false, onClick = onExit)
+                }
             }
-            Button(onClick = { subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, 100) }) {
-                Text("Sub +100ms")
+
+            // Bottom transport bar
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Progress bar
+                val ratio = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(ratio)
+                            .background(Brush.horizontalGradient(listOf(KalendaColors.PurpleLight, KalendaColors.Indigo)))
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvActionButton(label = "⏪ -10s", primary = false) {
+                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        }
+                        TvActionButton(label = if (isPlaying) "❚❚ Pause" else "▶ Weiter", primary = true) {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        }
+                        TvActionButton(label = "+10s ⏩", primary = false) {
+                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                        }
+                        TvActionButton(label = "Sub -100ms", primary = false) {
+                            subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, -100)
+                        }
+                        TvActionButton(label = "Sub +100ms", primary = false) {
+                            subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, 100)
+                        }
+                    }
+                    Text(
+                        text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)} · Sub ${SubtitleDelayCalculator.formatDelay(subtitleDelayMs)}",
+                        color = KalendaColors.PurpleLight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        } else {
+            // Minimal focusable target to bring HUD back with OK button
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+                    .focusable()
+                    .clickable { showHud = true }
+            ) {
+                TechBadge("OK = Steuerung", Color.Black.copy(alpha = 0.55f))
+            }
+        }
+
+        if (inIntro) {
+            Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 115.dp)) {
+                TvActionButton(label = "Intro überspringen →", primary = true) {
+                    exoPlayer.seekTo(item.introEndMs)
+                }
             }
         }
 
@@ -250,18 +1273,27 @@ fun TvCinemaPlayerScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(24.dp)
-                    .background(Color(0xCC090612), RoundedCornerShape(16.dp))
+                    .padding(top = 92.dp, end = 24.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xD9090612))
+                    .border(1.dp, KalendaColors.Purple.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("KALENDA STATS FOR NERDS", color = KalendaPurple, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("KALENDA STATS FOR NERDS", color = KalendaColors.PurpleLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Text("Mode: ${negotiated.decision.mode} (Stage ${negotiated.decision.stage}/4)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("Surface: SurfaceView (HDR/24p)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("Surface: SurfaceView (HDR / 24p)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 Text("Video: ${if (negotiated.decision.videoCopy) "DIRECT COPY" else negotiated.decision.targetVideoCodec}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 Text("Audio: ${if (negotiated.decision.audioCopy) "PASSTHROUGH" else negotiated.decision.targetAudioCodec}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 Text("Sub Delay: ${SubtitleDelayCalculator.formatDelay(subtitleDelayMs)}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         }
     }
+}
+
+private fun parseHexColor(hex: String): Color {
+    return runCatching {
+        val clean = hex.removePrefix("#")
+        Color(android.graphics.Color.parseColor("#$clean"))
+    }.getOrDefault(KalendaColors.Purple)
 }

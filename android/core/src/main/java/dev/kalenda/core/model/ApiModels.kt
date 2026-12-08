@@ -4,6 +4,22 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class HealthResponseDto(
+    val status: String = "ok",
+    val version: String = "",
+    @SerialName("hw_accel") val hwAccel: String = "",
+    @SerialName("transcode_dir") val transcodeDir: String = ""
+)
+
+@Serializable
+data class ScanStatsDto(
+    val scanned: Int = 0,
+    val skipped: Int = 0,
+    val errors: Int = 0,
+    val subtitles: Int = 0
+)
+
+@Serializable
 data class LoginRequest(
     val username: String,
     val password: String
@@ -86,6 +102,11 @@ data class MediaItemDto(
     @SerialName("is_watched") val isWatched: Boolean = false,
     @SerialName("next_episode_id") val nextEpisodeId: String = "",
     val streams: List<MediaStreamDto> = emptyList()
+)
+
+@Serializable
+data class ProfilesResponse(
+    val profiles: List<ProfileDto> = emptyList()
 )
 
 @Serializable
