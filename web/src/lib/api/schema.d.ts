@@ -278,6 +278,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List TV series grouped with season and episode counts */
+        get: operations["listLibrarySeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a TV series with grouped seasons and ordered episodes */
+        get: operations["getLibrarySeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/playback/negotiate": {
         parameters: {
             query?: never;
@@ -534,6 +568,17 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        ListSeriesResponseBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ListSeriesResponseBody.json
+             */
+            readonly $schema?: string;
+            series: components["schemas"]["SeriesDTO"][] | null;
+            /** Format: int64 */
+            total: number;
+        };
         ListWebhooksResponseBody: {
             /**
              * Format: uri
@@ -762,6 +807,53 @@ export interface components {
             skipped: number;
             /** Format: int64 */
             subtitles: number;
+        };
+        SeasonDTO: {
+            episodes: components["schemas"]["MediaItemDTO"][] | null;
+            /** Format: int64 */
+            season_number: number;
+        };
+        SeriesDTO: {
+            backdrop_path: string;
+            /** Format: int64 */
+            episode_count: number;
+            /** Format: int64 */
+            fsk_rating: number;
+            id: string;
+            overview: string;
+            poster_path: string;
+            /** Format: int64 */
+            season_count: number;
+            title: string;
+            /** Format: int64 */
+            tmdb_id: number;
+            /** Format: int64 */
+            year: number;
+        };
+        SeriesDetailDTO: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SeriesDetailDTO.json
+             */
+            readonly $schema?: string;
+            backdrop_path: string;
+            /** Format: int64 */
+            episode_count: number;
+            /** Format: int64 */
+            fsk_rating: number;
+            id: string;
+            next_episode_id?: string;
+            overview: string;
+            poster_path: string;
+            /** Format: int64 */
+            season_count: number;
+            seasons: components["schemas"]["SeasonDTO"][] | null;
+            title: string;
+            /** Format: int64 */
+            tmdb_id: number;
+            /** Format: int64 */
+            year: number;
         };
         SessionInfo: {
             /** Format: int64 */
@@ -1461,6 +1553,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanStats"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    listLibrarySeries: {
+        parameters: {
+            query?: {
+                profile_id?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListSeriesResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getLibrarySeries: {
+        parameters: {
+            query?: {
+                profile_id?: string;
+            };
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesDetailDTO"];
                 };
             };
             /** @description Error */

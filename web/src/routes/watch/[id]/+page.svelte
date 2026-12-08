@@ -37,6 +37,16 @@
 		}
 		item = itemRes.data;
 
+		const videoProbe = document.createElement('video');
+		const supportedVideo = ['h264'];
+		if (
+			videoProbe.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' ||
+			videoProbe.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') !== ''
+		) {
+			supportedVideo.push('hevc');
+		}
+		const supports10Bit = videoProbe.canPlayType('video/mp4; codecs="hvc1.2.4.L120.90"') !== '';
+
 		const negRes = await apiClient.POST('/api/v1/playback/negotiate', {
 			params: { header: authHeaders(session.accessToken) },
 			body: {
@@ -46,10 +56,10 @@
 				capabilities: {
 					platform: 'web',
 					supported_containers: ['mp4', 'fmp4', 'webm'],
-					supported_video: ['h264'],
+					supported_video: supportedVideo,
 					supported_audio: ['aac', 'opus', 'mp3'],
-					supported_hdr: ['SDR'],
-					supports_10bit: false,
+					supported_hdr: supports10Bit ? ['SDR', 'HDR10'] : ['SDR'],
+					supports_10bit: supports10Bit,
 					max_bitrate_bps: 0,
 					supports_dv_p7_to_p8: false
 				}

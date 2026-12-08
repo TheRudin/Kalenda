@@ -678,6 +678,67 @@ func (q *Queries) ListEnabledWebhooks(ctx context.Context) ([]Webhook, error) {
 	return items, nil
 }
 
+const listEpisodesBySeriesID = `-- name: ListEpisodesBySeriesID :many
+SELECT id, type, title, overview, year, series_id, season_number, episode_number, file_path, file_size, file_mtime, duration_ms, bitrate_bps, width, height, container, tmdb_id, fsk_rating, poster_path, backdrop_path, trickplay_path, intro_start_ms, intro_end_ms, credits_start_ms, added_at FROM media_items
+WHERE series_id = ?
+  AND fsk_rating <= ?
+ORDER BY season_number ASC, episode_number ASC
+`
+
+type ListEpisodesBySeriesIDParams struct {
+	SeriesID  sql.NullString `json:"series_id"`
+	FskRating int64          `json:"fsk_rating"`
+}
+
+func (q *Queries) ListEpisodesBySeriesID(ctx context.Context, arg ListEpisodesBySeriesIDParams) ([]MediaItem, error) {
+	rows, err := q.db.QueryContext(ctx, listEpisodesBySeriesID, arg.SeriesID, arg.FskRating)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MediaItem{}
+	for rows.Next() {
+		var i MediaItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.Title,
+			&i.Overview,
+			&i.Year,
+			&i.SeriesID,
+			&i.SeasonNumber,
+			&i.EpisodeNumber,
+			&i.FilePath,
+			&i.FileSize,
+			&i.FileMtime,
+			&i.DurationMs,
+			&i.BitrateBps,
+			&i.Width,
+			&i.Height,
+			&i.Container,
+			&i.TmdbID,
+			&i.FskRating,
+			&i.PosterPath,
+			&i.BackdropPath,
+			&i.TrickplayPath,
+			&i.IntroStartMs,
+			&i.IntroEndMs,
+			&i.CreditsStartMs,
+			&i.AddedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemsMissingMetadata = `-- name: ListItemsMissingMetadata :many
 SELECT id, type, title, overview, year, series_id, season_number, episode_number, file_path, file_size, file_mtime, duration_ms, bitrate_bps, width, height, container, tmdb_id, fsk_rating, poster_path, backdrop_path, trickplay_path, intro_start_ms, intro_end_ms, credits_start_ms, added_at FROM media_items
 WHERE poster_path = '' OR overview = ''
@@ -890,6 +951,88 @@ func (q *Queries) ListProfilesByUser(ctx context.Context, userID string) ([]Prof
 	return items, nil
 }
 
+const listSeries = `-- name: ListSeries :many
+SELECT
+    s.id, s.title, s.overview, s.tmdb_id, s.year, s.fsk_rating, s.poster_path, s.backdrop_path, s.collection_name, s.added_at,
+    COUNT(DISTINCT m.season_number) AS season_count,
+    COUNT(m.id) AS episode_count
+FROM series s
+JOIN media_items m ON m.series_id = s.id
+WHERE s.fsk_rating <= ?
+  AND m.fsk_rating <= ?
+  AND (? = '' OR lower(s.title) LIKE '%' || lower(?) || '%')
+GROUP BY s.id
+ORDER BY MAX(m.added_at) DESC
+LIMIT ? OFFSET ?
+`
+
+type ListSeriesParams struct {
+	FskRating   int64       `json:"fsk_rating"`
+	FskRating_2 int64       `json:"fsk_rating_2"`
+	Column3     interface{} `json:"column_3"`
+	LOWER       string      `json:"LOWER"`
+	Limit       int64       `json:"limit"`
+	Offset      int64       `json:"offset"`
+}
+
+type ListSeriesRow struct {
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	Overview       string    `json:"overview"`
+	TmdbID         int64     `json:"tmdb_id"`
+	Year           int64     `json:"year"`
+	FskRating      int64     `json:"fsk_rating"`
+	PosterPath     string    `json:"poster_path"`
+	BackdropPath   string    `json:"backdrop_path"`
+	CollectionName string    `json:"collection_name"`
+	AddedAt        time.Time `json:"added_at"`
+	SeasonCount    int64     `json:"season_count"`
+	EpisodeCount   int64     `json:"episode_count"`
+}
+
+func (q *Queries) ListSeries(ctx context.Context, arg ListSeriesParams) ([]ListSeriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSeries,
+		arg.FskRating,
+		arg.FskRating_2,
+		arg.Column3,
+		arg.LOWER,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSeriesRow{}
+	for rows.Next() {
+		var i ListSeriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Overview,
+			&i.TmdbID,
+			&i.Year,
+			&i.FskRating,
+			&i.PosterPath,
+			&i.BackdropPath,
+			&i.CollectionName,
+			&i.AddedAt,
+			&i.SeasonCount,
+			&i.EpisodeCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWebhooks = `-- name: ListWebhooks :many
 SELECT id, name, url, secret, events, enabled, created_at FROM webhooks ORDER BY created_at DESC
 `
@@ -1070,6 +1213,51 @@ func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (P
 		&i.PrefSubLang,
 		&i.ForceSubEnabled,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateSeriesMetadata = `-- name: UpdateSeriesMetadata :one
+UPDATE series
+SET title = ?, overview = ?, year = ?, tmdb_id = ?, fsk_rating = ?, poster_path = ?, backdrop_path = ?
+WHERE id = ?
+RETURNING id, title, overview, tmdb_id, year, fsk_rating, poster_path, backdrop_path, collection_name, added_at
+`
+
+type UpdateSeriesMetadataParams struct {
+	Title        string `json:"title"`
+	Overview     string `json:"overview"`
+	Year         int64  `json:"year"`
+	TmdbID       int64  `json:"tmdb_id"`
+	FskRating    int64  `json:"fsk_rating"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) UpdateSeriesMetadata(ctx context.Context, arg UpdateSeriesMetadataParams) (Series, error) {
+	row := q.db.QueryRowContext(ctx, updateSeriesMetadata,
+		arg.Title,
+		arg.Overview,
+		arg.Year,
+		arg.TmdbID,
+		arg.FskRating,
+		arg.PosterPath,
+		arg.BackdropPath,
+		arg.ID,
+	)
+	var i Series
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Overview,
+		&i.TmdbID,
+		&i.Year,
+		&i.FskRating,
+		&i.PosterPath,
+		&i.BackdropPath,
+		&i.CollectionName,
+		&i.AddedAt,
 	)
 	return i, err
 }

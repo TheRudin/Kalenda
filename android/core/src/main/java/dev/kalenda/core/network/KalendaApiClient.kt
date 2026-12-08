@@ -168,6 +168,21 @@ class KalendaApiClient(
         return resp.items
     }
 
+    suspend fun listLibrarySeries(profileId: String? = null, query: String? = null): List<SeriesDto> {
+        val resp: ListSeriesResponse = httpClient.get("$normalizedBase/api/v1/library/series") {
+            profileId?.takeIf { it.isNotBlank() }?.let { parameter("profile_id", it) }
+            query?.takeIf { it.isNotBlank() }?.let { parameter("q", it) }
+            parameter("limit", 120)
+        }.body()
+        return resp.series
+    }
+
+    suspend fun getLibrarySeries(seriesId: String, profileId: String? = null): SeriesDetailDto {
+        return httpClient.get("$normalizedBase/api/v1/library/series/$seriesId") {
+            profileId?.takeIf { it.isNotBlank() }?.let { parameter("profile_id", it) }
+        }.body()
+    }
+
     suspend fun triggerLibraryScan(): ScanStatsDto {
         return httpClient.post("$normalizedBase/api/v1/library/scan").body()
     }

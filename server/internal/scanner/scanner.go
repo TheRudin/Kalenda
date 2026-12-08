@@ -39,8 +39,11 @@ var (
 		".ssa": "ssa",
 		".vtt": "webvtt",
 	}
-	episodePattern = regexp.MustCompile(`(?i)^(.+?)[ ._-]+S(\d{1,2})E(\d{1,3})`)
-	yearPattern    = regexp.MustCompile(`\((\d{4})\)|[ ._](19\d{2}|20\d{2})[ ._]`)
+	episodePattern     = regexp.MustCompile(`(?i)^(.+?)[ ._-]+S(\d{1,2})E(\d{1,3})`)
+	altEpisodePattern  = regexp.MustCompile(`(?i)^(.+?)[ ._-]+(\d{1,2})x(\d{1,3})`)
+	seasonDirPattern   = regexp.MustCompile(`(?i)^(?:season|staffel|s)[ ._-]*(\d{1,2})$`)
+	onlyEpisodePattern = regexp.MustCompile(`(?i)^S(\d{1,2})E(\d{1,3})`)
+	yearPattern        = regexp.MustCompile(`\((\d{4})\)|[ ._](19\d{2}|20\d{2})[ ._]`)
 )
 
 // ScanStats summarizes the outcome of a library scan.
@@ -436,8 +439,10 @@ func (s *Scanner) generateTrickplaySprite(mediaID, filePath string) {
 	outPath := filepath.Join(s.imageCacheDir, name)
 	cmd := exec.Command("ffmpeg",
 		"-y", "-hide_banner", "-loglevel", "error",
+		"-threads", "1",
+		"-skip_frame", "nokey",
 		"-i", filePath,
-		"-vf", "fps=1/10,scale=160:-1,tile=5x5",
+		"-vf", "fps=1/15,scale=160:-1,tile=5x5",
 		"-frames:v", "1",
 		"-c:v", "libwebp", "-quality", "65",
 		outPath,
@@ -633,11 +638,36 @@ func discoverExternalSubtitles(videoPath string) []externalSubtitle {
 
 func parseFilename(path string) (mediaType, title, seriesTitle string, season, episode, year int64) {
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+
+	// Pattern 1: "Dark S01E01 ..." or "Dark.S01E01"
 	if m := episodePattern.FindStringSubmatch(base); len(m) == 4 {
 		seriesTitle = cleanTitle(m[1])
 		season, _ = strconv.ParseInt(m[2], 10, 64)
 		episode, _ = strconv.ParseInt(m[3], 10, 64)
 		return "episode", fmt.Sprintf("%s S%02dE%02d", seriesTitle, season, episode), seriesTitle, season, episode, 0
+	}
+
+	// Pattern 2: "Dark 1x01 ..."
+	if m := altEpisodePattern.FindStringSubmatch(base); len(m) == 4 {
+		seriesTitle = cleanTitle(m[1])
+		season, _ = strconv.ParseInt(m[2], 10, 64)
+		episode, _ = strconv.ParseInt(m[3], 10, 64)
+		return "episode", fmt.Sprintf("%s S%02dE%02d", seriesTitle, season, episode), seriesTitle, season, episode, 0
+	}
+
+	// Pattern 3: Folder hierarchy "/series/Dark/Season 01/S01E01.mkv"
+	if m := onlyEpisodePattern.FindStringSubmatch(base); len(m) == 3 {
+		season, _ = strconv.ParseInt(m[1], 10, 64)
+		episode, _ = strconv.ParseInt(m[2], 10, 64)
+		parent := filepath.Base(filepath.Dir(path))
+		if seasonDirPattern.MatchString(parent) {
+			seriesTitle = cleanTitle(filepath.Base(filepath.Dir(filepath.Dir(path))))
+		} else {
+			seriesTitle = cleanTitle(parent)
+		}
+		if seriesTitle != "" {
+			return "episode", fmt.Sprintf("%s S%02dE%02d", seriesTitle, season, episode), seriesTitle, season, episode, 0
+		}
 	}
 
 	if ym := yearPattern.FindStringSubmatch(base); len(ym) >= 2 {

@@ -116,6 +116,47 @@ data class LibraryItemsResponse(
 )
 
 @Serializable
+data class SeriesDto(
+    val id: String,
+    val title: String,
+    val overview: String = "",
+    val year: Int = 0,
+    @SerialName("tmdb_id") val tmdbId: Long = 0,
+    @SerialName("fsk_rating") val fskRating: Int = 0,
+    @SerialName("poster_path") val posterPath: String = "",
+    @SerialName("backdrop_path") val backdropPath: String = "",
+    @SerialName("season_count") val seasonCount: Int = 0,
+    @SerialName("episode_count") val episodeCount: Int = 0
+)
+
+@Serializable
+data class ListSeriesResponse(
+    val series: List<SeriesDto> = emptyList(),
+    val total: Int = 0
+)
+
+@Serializable
+data class SeasonDto(
+    @SerialName("season_number") val seasonNumber: Int,
+    val episodes: List<MediaItemDto> = emptyList()
+)
+
+@Serializable
+data class SeriesDetailDto(
+    val id: String,
+    val title: String,
+    val overview: String = "",
+    val year: Int = 0,
+    @SerialName("fsk_rating") val fskRating: Int = 0,
+    @SerialName("poster_path") val posterPath: String = "",
+    @SerialName("backdrop_path") val backdropPath: String = "",
+    @SerialName("season_count") val seasonCount: Int = 0,
+    @SerialName("episode_count") val episodeCount: Int = 0,
+    val seasons: List<SeasonDto> = emptyList(),
+    @SerialName("next_episode_id") val nextEpisodeId: String = ""
+)
+
+@Serializable
 data class ClientCapabilitiesDto(
     val platform: String,
     @SerialName("supported_containers") val supportedContainers: List<String>,

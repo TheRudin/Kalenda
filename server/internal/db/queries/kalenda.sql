@@ -197,3 +197,30 @@ ORDER BY added_at DESC;
 -- name: GetSeriesByID :one
 SELECT * FROM series WHERE id = ? LIMIT 1;
 
+-- name: UpdateSeriesMetadata :one
+UPDATE series
+SET title = ?, overview = ?, year = ?, tmdb_id = ?, fsk_rating = ?, poster_path = ?, backdrop_path = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: ListSeries :many
+SELECT
+    s.*,
+    COUNT(DISTINCT m.season_number) AS season_count,
+    COUNT(m.id) AS episode_count
+FROM series s
+JOIN media_items m ON m.series_id = s.id
+WHERE s.fsk_rating <= ?
+  AND m.fsk_rating <= ?
+  AND (? = '' OR lower(s.title) LIKE '%' || lower(?) || '%')
+GROUP BY s.id
+ORDER BY MAX(m.added_at) DESC
+LIMIT ? OFFSET ?;
+
+-- name: ListEpisodesBySeriesID :many
+SELECT * FROM media_items
+WHERE series_id = ?
+  AND fsk_rating <= ?
+ORDER BY season_number ASC, episode_number ASC;
+
+

@@ -87,7 +87,8 @@ fun KalendaTvRoot() {
     var apiClient by remember { mutableStateOf<KalendaApiClient?>(null) }
 
     var section by remember { mutableStateOf(TvSection.HOME) }
-    var allItems by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    var movies by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
+    var seriesList by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
     var continueWatching by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
     var profiles by remember { mutableStateOf<List<ProfileDto>>(emptyList()) }
     var activeProfile by remember { mutableStateOf<ProfileDto?>(null) }
@@ -96,6 +97,7 @@ fun KalendaTvRoot() {
     var scanMessage by remember { mutableStateOf<String?>(null) }
 
     var selectedDetail by remember { mutableStateOf<MediaItemDto?>(null) }
+    var selectedSeriesDetail by remember { mutableStateOf<SeriesDetailDto?>(null) }
     var activePlayback by remember { mutableStateOf<Pair<MediaItemDto, NegotiateResponse>?>(null) }
 
     suspend fun refreshLibrary(client: KalendaApiClient, profile: ProfileDto?) {
@@ -103,12 +105,24 @@ fun KalendaTvRoot() {
         libraryError = null
         try {
             val pid = profile?.id
-            allItems = client.listLibraryItems(profileId = pid)
+            movies = client.listLibraryItems(profileId = pid, type = "movie")
+            seriesList = client.listLibrarySeries(profileId = pid)
             continueWatching = if (!pid.isNullOrBlank()) client.listContinueWatching(pid) else emptyList()
         } catch (e: Exception) {
             libraryError = "Bibliothek konnte nicht geladen werden: ${e.message}"
         } finally {
             loadingLibrary = false
+        }
+    }
+
+    fun openSeries(client: KalendaApiClient, seriesId: String) {
+        scope.launch {
+            libraryError = null
+            runCatching {
+                selectedSeriesDetail = client.getLibrarySeries(seriesId, activeProfile?.id)
+            }.onFailure {
+                libraryError = "Serie konnte nicht geladen werden: ${it.message}"
+            }
         }
     }
 
@@ -218,6 +232,17 @@ fun KalendaTvRoot() {
                 activePlayback = null
                 scope.launch { refreshLibrary(client, activeProfile) }
             }
+        )
+        return
+    }
+
+    val seriesDetail = selectedSeriesDetail
+    if (seriesDetail != null) {
+        TvSeriesDetailScreen(
+            apiClient = client,
+            series = seriesDetail,
+            onPlayEpisode = { startPlayback(client, it) },
+            onBack = { selectedSeriesDetail = null }
         )
         return
     }
@@ -338,12 +363,14 @@ fun KalendaTvRoot() {
             when (section) {
                 TvSection.HOME -> TvHomeStage(
                     apiClient = client,
-                    allItems = allItems,
+                    movies = movies,
+                    seriesList = seriesList,
                     continueWatching = continueWatching,
                     loading = loadingLibrary,
                     errorMsg = libraryError,
                     onPlay = { startPlayback(client, it) },
                     onOpenDetail = { selectedDetail = it },
+                    onOpenSeries = { openSeries(client, it.id) },
                     onTriggerScan = {
                         scope.launch {
                             runCatching {
@@ -358,15 +385,14 @@ fun KalendaTvRoot() {
                 TvSection.MOVIES -> TvGridStage(
                     apiClient = client,
                     title = "Filme",
-                    items = allItems.filter { it.type == "movie" },
+                    items = movies,
                     onOpenDetail = { selectedDetail = it }
                 )
 
-                TvSection.SERIES -> TvGridStage(
+                TvSection.SERIES -> TvSeriesGridStage(
                     apiClient = client,
-                    title = "Serien & Episoden",
-                    items = allItems.filter { it.type == "episode" },
-                    onOpenDetail = { selectedDetail = it }
+                    seriesList = seriesList,
+                    onOpenSeries = { openSeries(client, it.id) }
                 )
 
                 TvSection.PROFILES -> TvProfilesStage(
@@ -405,7 +431,8 @@ fun KalendaTvRoot() {
                             prefs.clearTokens()
                             apiClient?.close()
                             apiClient = null
-                            allItems = emptyList()
+                            movies = emptyList()
+                            seriesList = emptyList()
                             continueWatching = emptyList()
                         }
                     }
@@ -418,28 +445,28 @@ fun KalendaTvRoot() {
 @Composable
 private fun TvHomeStage(
     apiClient: KalendaApiClient,
-    allItems: List<MediaItemDto>,
+    movies: List<MediaItemDto>,
+    seriesList: List<SeriesDto>,
     continueWatching: List<MediaItemDto>,
     loading: Boolean,
     errorMsg: String?,
     onPlay: (MediaItemDto) -> Unit,
     onOpenDetail: (MediaItemDto) -> Unit,
+    onOpenSeries: (SeriesDto) -> Unit,
     onTriggerScan: () -> Unit
 ) {
-    var focusedItem by remember(allItems, continueWatching) {
-        mutableStateOf(continueWatching.firstOrNull() ?: allItems.firstOrNull())
+    var focusedItem by remember(movies, continueWatching) {
+        mutableStateOf(continueWatching.firstOrNull() ?: movies.firstOrNull())
     }
-    val movies = remember(allItems) { allItems.filter { it.type == "movie" } }
-    val episodes = remember(allItems) { allItems.filter { it.type == "episode" } }
 
-    if (loading && allItems.isEmpty()) {
+    if (loading && movies.isEmpty() && seriesList.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = KalendaColors.Purple)
         }
         return
     }
 
-    if (allItems.isEmpty()) {
+    if (movies.isEmpty() && seriesList.isEmpty()) {
         Box(
             modifier = Modifier.fillMaxSize().padding(48.dp),
             contentAlignment = Alignment.Center
@@ -466,7 +493,7 @@ private fun TvHomeStage(
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
-                    text = errorMsg ?: "Lege Filme oder Serien in deinen Unraid-Medienordner und starte einen Scan.",
+                    text = errorMsg ?: "Lege Filme oder Serien in deinen Medienordner und starte einen Scan.",
                     color = KalendaColors.TextSecondary,
                     fontSize = 14.sp
                 )
@@ -481,7 +508,6 @@ private fun TvHomeStage(
         contentPadding = PaddingValues(bottom = 42.dp),
         verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
-        // Dynamic Cinematic Hero Spotlight
         focusedItem?.let { hero ->
             item(key = "hero") {
                 TvHeroBanner(
@@ -528,15 +554,266 @@ private fun TvHomeStage(
             }
         }
 
-        if (episodes.isNotEmpty()) {
+        if (seriesList.isNotEmpty()) {
             item(key = "rail_series") {
-                TvMediaRail(
+                TvSeriesRail(
                     apiClient = apiClient,
-                    title = "Serien & Episoden (${episodes.size})",
-                    items = episodes,
-                    onFocusItem = { focusedItem = it },
-                    onClickItem = onOpenDetail
+                    title = "Serien (${seriesList.size})",
+                    seriesList = seriesList,
+                    onClickSeries = onOpenSeries
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSeriesRail(
+    apiClient: KalendaApiClient,
+    title: String,
+    seriesList: List<SeriesDto>,
+    onClickSeries: (SeriesDto) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(KalendaColors.Indigo))
+            Text(text = title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            items(seriesList, key = { it.id }) { ser ->
+                TvSeriesCard(apiClient = apiClient, series = ser, onClick = { onClickSeries(ser) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSeriesCard(
+    apiClient: KalendaApiClient,
+    series: SeriesDto,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.07f else 1f, label = "serScale")
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) KalendaColors.BorderFocus else KalendaColors.BorderSubtle,
+        label = "serBorder"
+    )
+    val posterUrl = apiClient.resolveAbsoluteUrl(series.posterPath)
+
+    Column(
+        modifier = Modifier
+            .width(164.dp)
+            .scale(scale)
+            .clip(RoundedCornerShape(16.dp))
+            .background(KalendaColors.SurfaceCard)
+            .border(if (focused) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(226.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xFF241345), Color(0xFF100A20))))
+        ) {
+            if (posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = posterUrl,
+                    contentDescription = series.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_kalenda_elephant),
+                        contentDescription = null,
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+            }
+            if (series.fskRating > 0) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    TechBadge("FSK ${series.fskRating}", Color.Black, filled = true)
+                }
+            }
+        }
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = series.title,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${series.seasonCount} ${if (series.seasonCount == 1) "Staffel" else "Staffeln"} · ${series.episodeCount} Folgen",
+                color = KalendaColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvSeriesGridStage(
+    apiClient: KalendaApiClient,
+    seriesList: List<SeriesDto>,
+    onOpenSeries: (SeriesDto) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text(text = "Serien", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+        if (seriesList.isEmpty()) {
+            Text("Keine Serien vorhanden.", color = KalendaColors.TextSecondary, fontSize = 15.sp)
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 166.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(bottom = 36.dp)
+            ) {
+                items(seriesList, key = { it.id }) { ser ->
+                    TvSeriesCard(apiClient = apiClient, series = ser, onClick = { onOpenSeries(ser) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvSeriesDetailScreen(
+    apiClient: KalendaApiClient,
+    series: SeriesDetailDto,
+    onPlayEpisode: (MediaItemDto) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    var selectedSeason by remember(series.id) {
+        mutableIntStateOf(series.seasons.firstOrNull()?.seasonNumber ?: 1)
+    }
+    val activeSeason = series.seasons.find { it.seasonNumber == selectedSeason } ?: series.seasons.firstOrNull()
+    val backdropUrl = apiClient.resolveAbsoluteUrl(series.backdropPath.ifBlank { series.posterPath })
+
+    Box(modifier = Modifier.fillMaxSize().background(KalendaColors.Canvas)) {
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0xD9080512), Color(0xF2080512), KalendaColors.Canvas))
+            )
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvActionButton(label = "← Zurück", primary = false, onClick = onBack)
+                        if (series.year > 0) {
+                            Text("${series.year} · ${series.seasonCount} ${if (series.seasonCount == 1) "Staffel" else "Staffeln"}", color = KalendaColors.PurpleLight, fontSize = 14.sp)
+                        }
+                        if (series.fskRating > 0) TechBadge("FSK ${series.fskRating}", KalendaColors.TextMuted)
+                    }
+                    Text(series.title, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
+                    if (series.overview.isNotBlank()) {
+                        Text(series.overview, color = KalendaColors.TextSecondary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            if (series.seasons.isNotEmpty()) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(series.seasons, key = { it.seasonNumber }) { s ->
+                            TvActionButton(
+                                label = if (s.seasonNumber == 0) "Specials" else "Staffel ${s.seasonNumber}",
+                                primary = selectedSeason == s.seasonNumber,
+                                onClick = { selectedSeason = s.seasonNumber }
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(activeSeason?.episodes.orEmpty(), key = { it.id }) { ep ->
+                var focused by remember { mutableStateOf(false) }
+                val thumbUrl = apiClient.resolveAbsoluteUrl(ep.backdropPath.ifBlank { ep.posterPath })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (focused) Color(0xFF241642) else KalendaColors.SurfaceGlass)
+                        .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else KalendaColors.BorderSubtle, RoundedCornerShape(16.dp))
+                        .onFocusChanged { focused = it.isFocused }
+                        .focusable()
+                        .clickable { onPlayEpisode(ep) }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(170.dp)
+                            .height(96.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(KalendaColors.SurfaceCard)
+                    ) {
+                        if (thumbUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = thumbUrl,
+                                contentDescription = ep.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "E${ep.episodeNumber.toString().padStart(2, '0')} · ${ep.title.substringAfter("–", ep.title).trim()}",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatDuration(ep.durationMs),
+                            color = KalendaColors.PurpleLight,
+                            fontSize = 12.sp
+                        )
+                        if (ep.overview.isNotBlank()) {
+                            Text(
+                                text = ep.overview,
+                                color = KalendaColors.TextSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }

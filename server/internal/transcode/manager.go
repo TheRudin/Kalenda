@@ -53,11 +53,14 @@ type managedSession struct {
 
 // Manager orchestrates active HLS transcode sessions and direct-play session tracking.
 type Manager struct {
-	baseDir     string
-	hwAccel     HWAccelMode
-	vaapiDevice string
-	idleTimeout time.Duration
-	logger      *slog.Logger
+	baseDir         string
+	hwAccel         HWAccelMode
+	vaapiDevice     string
+	hasLibplacebo   bool
+	hasTonemapVAAPI bool
+	maxCPUThreads   int
+	idleTimeout     time.Duration
+	logger          *slog.Logger
 
 	mu       sync.RWMutex
 	sessions map[string]*managedSession
@@ -65,7 +68,7 @@ type Manager struct {
 }
 
 // NewManager creates an HLS session manager backed by baseDir (e.g. /dev/shm/kalenda)
-// and probes GPU hardware encoding capability at startup, falling back cleanly to software libx264 if unavailable.
+// and probes GPU hardware encoding & tone-mapping filter capabilities at startup.
 func NewManager(baseDir string, hwAccel HWAccelMode, vaapiDevice string, idleTimeout time.Duration, logger *slog.Logger) *Manager {
 	if idleTimeout <= 0 {
 		idleTimeout = 30 * time.Second
@@ -79,18 +82,36 @@ func NewManager(baseDir string, hwAccel HWAccelMode, vaapiDevice string, idleTim
 	_ = os.MkdirAll(baseDir, 0o755)
 
 	effectiveAccel := detectEffectiveHWAccel(hwAccel, vaapiDevice, logger)
+	hasPlacebo, hasTonemapVA := detectFFmpegFilters(logger)
 
 	m := &Manager{
-		baseDir:     baseDir,
-		hwAccel:     effectiveAccel,
-		vaapiDevice: vaapiDevice,
-		idleTimeout: idleTimeout,
-		logger:      logger,
-		sessions:    make(map[string]*managedSession),
-		stopCh:      make(chan struct{}),
+		baseDir:         baseDir,
+		hwAccel:         effectiveAccel,
+		vaapiDevice:     vaapiDevice,
+		hasLibplacebo:   hasPlacebo,
+		hasTonemapVAAPI: hasTonemapVA,
+		maxCPUThreads:   4, // Strict CPU cap on software fallback so Docker never runs away with 100% CPU
+		idleTimeout:     idleTimeout,
+		logger:          logger,
+		sessions:        make(map[string]*managedSession),
+		stopCh:          make(chan struct{}),
 	}
 	go m.reaperLoop()
 	return m
+}
+
+func detectFFmpegFilters(logger *slog.Logger) (hasLibplacebo, hasTonemapVAAPI bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-filters").Output()
+	if err != nil {
+		return false, false
+	}
+	text := string(out)
+	hasLibplacebo = strings.Contains(text, " libplacebo ")
+	hasTonemapVAAPI = strings.Contains(text, " tonemap_vaapi ")
+	logger.Info("ffmpeg tone-mapping filters probed", "libplacebo", hasLibplacebo, "tonemap_vaapi", hasTonemapVAAPI)
+	return hasLibplacebo, hasTonemapVAAPI
 }
 
 // detectEffectiveHWAccel runs a fast 1-frame FFmpeg probe to verify the configured GPU pipeline actually works.
@@ -152,7 +173,12 @@ type StartSessionRequest struct {
 }
 
 // StartHLSSession spawns an isolated FFmpeg subprocess writing fMP4 HLS chunks into a session folder.
+// Any previous HLS session for the same user+client is cleanly terminated first to prevent stacked FFmpeg CPU spikes.
 func (m *Manager) StartHLSSession(req StartSessionRequest) (SessionInfo, error) {
+	if req.Username != "" && req.Client != "" {
+		m.killExistingForUserClient(req.Username, req.Client)
+	}
+
 	sessionID := uuid.NewString()
 	workDir := filepath.Join(m.baseDir, sessionID)
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
@@ -201,6 +227,22 @@ func (m *Manager) StartHLSSession(req StartSessionRequest) (SessionInfo, error) 
 	return info, nil
 }
 
+func (m *Manager) killExistingForUserClient(username, client string) {
+	m.mu.RLock()
+	var oldIDs []string
+	for id, ms := range m.sessions {
+		ms.mu.Lock()
+		if !ms.info.IsDirectPlay && ms.info.Username == username && ms.info.Client == client {
+			oldIDs = append(oldIDs, id)
+		}
+		ms.mu.Unlock()
+	}
+	m.mu.RUnlock()
+	for _, id := range oldIDs {
+		_ = m.KillSession(id)
+	}
+}
+
 func (m *Manager) launchFFmpeg(ms *managedSession, accel HWAccelMode) error {
 	spec := CommandSpec{
 		InputPath:        ms.req.InputPath,
@@ -211,6 +253,9 @@ func (m *Manager) launchFFmpeg(ms *managedSession, accel HWAccelMode) error {
 		StartSeconds:     ms.req.StartSeconds,
 		AudioStreamIndex: ms.req.AudioStreamIndex,
 		SegmentSeconds:   4,
+		HasLibplacebo:    m.hasLibplacebo,
+		HasTonemapVAAPI:  m.hasTonemapVAAPI,
+		MaxCPUThreads:    m.maxCPUThreads,
 	}
 
 	args := BuildFFmpegArgs(spec)

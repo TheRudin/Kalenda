@@ -347,6 +347,55 @@ type ListItemsResponse struct {
 	}
 }
 
+type SeriesDTO struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Overview     string `json:"overview"`
+	Year         int64  `json:"year"`
+	TMDBID       int64  `json:"tmdb_id"`
+	FSKRating    int64  `json:"fsk_rating"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
+	SeasonCount  int64  `json:"season_count"`
+	EpisodeCount int64  `json:"episode_count"`
+}
+
+type SeasonDTO struct {
+	SeasonNumber int64          `json:"season_number"`
+	Episodes     []MediaItemDTO `json:"episodes"`
+}
+
+type SeriesDetailDTO struct {
+	SeriesDTO
+	Seasons       []SeasonDTO   `json:"seasons"`
+	NextEpisodeID string        `json:"next_episode_id,omitempty"`
+}
+
+type ListSeriesInput struct {
+	AuthHeader
+	ProfileID string `query:"profile_id"`
+	Query     string `query:"q"`
+	Limit     int64  `query:"limit" default:"60" minimum:"1" maximum:"200"`
+	Offset    int64  `query:"offset" default:"0" minimum:"0"`
+}
+
+type ListSeriesResponse struct {
+	Body struct {
+		Series []SeriesDTO `json:"series"`
+		Total  int         `json:"total"`
+	}
+}
+
+type GetSeriesInput struct {
+	AuthHeader
+	ID        string `path:"id"`
+	ProfileID string `query:"profile_id"`
+}
+
+type GetSeriesResponse struct {
+	Body SeriesDetailDTO
+}
+
 type GetItemInput struct {
 	AuthHeader
 	ID        string `path:"id"`
@@ -729,6 +778,135 @@ func (s *Server) registerOpenAPIRoutes() {
 		resp.Body.Items = dtos
 		resp.Body.Total = len(dtos)
 		return resp, nil
+	})
+
+	// Library: List Series (grouped cleanly — one card per show!)
+	huma.Register(s.API, huma.Operation{
+		OperationID: "listLibrarySeries",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/library/series",
+		Summary:     "List TV series grouped with season and episode counts",
+		Tags:        []string{"Library"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *ListSeriesInput) (*ListSeriesResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		profile, err := s.resolveProfile(ctx, claims.UserID, input.ProfileID)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := s.store.ReadQueries().ListSeries(ctx, sqlcgen.ListSeriesParams{
+			FskRating:   profile.MaxFsk,
+			FskRating_2: profile.MaxFsk,
+			Column3:     input.Query,
+			LOWER:       input.Query,
+			Limit:       input.Limit,
+			Offset:      input.Offset,
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("list series", err)
+		}
+		out := make([]SeriesDTO, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, SeriesDTO{
+				ID:           r.ID,
+				Title:        r.Title,
+				Overview:     r.Overview,
+				Year:         r.Year,
+				TMDBID:       r.TmdbID,
+				FSKRating:    r.FskRating,
+				PosterPath:   r.PosterPath,
+				BackdropPath: r.BackdropPath,
+				SeasonCount:  r.SeasonCount,
+				EpisodeCount: r.EpisodeCount,
+			})
+		}
+		resp := &ListSeriesResponse{}
+		resp.Body.Series = out
+		resp.Body.Total = len(out)
+		return resp, nil
+	})
+
+	// Library: Get Series Detail with grouped Seasons & Episodes
+	huma.Register(s.API, huma.Operation{
+		OperationID: "getLibrarySeries",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/library/series/{id}",
+		Summary:     "Get a TV series with grouped seasons and ordered episodes",
+		Tags:        []string{"Library"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *GetSeriesInput) (*GetSeriesResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		profile, err := s.resolveProfile(ctx, claims.UserID, input.ProfileID)
+		if err != nil {
+			return nil, err
+		}
+		ser, err := s.store.ReadQueries().GetSeriesByID(ctx, input.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, huma.Error404NotFound("series not found")
+			}
+			return nil, huma.Error500InternalServerError("get series", err)
+		}
+		if ser.FskRating > profile.MaxFsk {
+			return nil, huma.Error403Forbidden("series exceeds profile FSK limit")
+		}
+		epRows, err := s.store.ReadQueries().ListEpisodesBySeriesID(ctx, sqlcgen.ListEpisodesBySeriesIDParams{
+			SeriesID:  sql.NullString{String: ser.ID, Valid: true},
+			FskRating: profile.MaxFsk,
+		})
+		if err != nil {
+			return nil, huma.Error500InternalServerError("list series episodes", err)
+		}
+
+		seasonMap := make(map[int64][]MediaItemDTO)
+		var seasonOrder []int64
+		var nextEpID string
+		for _, ep := range epRows {
+			dto := s.hydrateMediaItem(ctx, ep, profile)
+			if _, exists := seasonMap[ep.SeasonNumber]; !exists {
+				seasonOrder = append(seasonOrder, ep.SeasonNumber)
+			}
+			seasonMap[ep.SeasonNumber] = append(seasonMap[ep.SeasonNumber], dto)
+			if nextEpID == "" && !dto.IsWatched {
+				nextEpID = dto.ID
+			}
+		}
+		if nextEpID == "" && len(epRows) > 0 {
+			nextEpID = epRows[0].ID
+		}
+
+		seasons := make([]SeasonDTO, 0, len(seasonOrder))
+		for _, sNum := range seasonOrder {
+			seasons = append(seasons, SeasonDTO{
+				SeasonNumber: sNum,
+				Episodes:     seasonMap[sNum],
+			})
+		}
+
+		return &GetSeriesResponse{
+			Body: SeriesDetailDTO{
+				SeriesDTO: SeriesDTO{
+					ID:           ser.ID,
+					Title:        ser.Title,
+					Overview:     ser.Overview,
+					Year:         ser.Year,
+					TMDBID:       ser.TmdbID,
+					FSKRating:    ser.FskRating,
+					PosterPath:   ser.PosterPath,
+					BackdropPath: ser.BackdropPath,
+					SeasonCount:  int64(len(seasons)),
+					EpisodeCount: int64(len(epRows)),
+				},
+				Seasons:       seasons,
+				NextEpisodeID: nextEpID,
+			},
+		}, nil
 	})
 
 	// Library: Get single item (enforces max_fsk!)

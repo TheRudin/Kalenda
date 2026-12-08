@@ -3,6 +3,9 @@ import type { paths, components } from './schema';
 
 export type MediaItem = components['schemas']['MediaItemDTO'];
 export type MediaStream = components['schemas']['MediaStreamDTO'];
+export type SeriesItem = components['schemas']['SeriesDTO'];
+export type SeriesDetail = components['schemas']['SeriesDetailDTO'];
+export type SeasonGroup = components['schemas']['SeasonDTO'];
 export type Profile = components['schemas']['ProfileDTO'];
 export type User = components['schemas']['UserDTO'];
 export type SessionInfo = components['schemas']['SessionInfo'];

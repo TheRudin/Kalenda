@@ -116,17 +116,19 @@ func (s *Scraper) currentKey() string {
 	return s.apiKey
 }
 
-// MatchResult represents enriched metadata for a media item.
+// MatchResult represents enriched metadata for a media item (and optional parent series).
 type MatchResult struct {
-	TMDBID       int64  `json:"tmdb_id"`
-	Title        string `json:"title"`
-	Overview     string `json:"overview"`
-	Year         int64  `json:"year"`
-	FSKRating    int64  `json:"fsk_rating"`
-	PosterURL    string `json:"poster_url"`
-	BackdropURL  string `json:"backdrop_url"`
-	PosterPath   string `json:"poster_path"`
-	BackdropPath string `json:"backdrop_path"`
+	TMDBID         int64  `json:"tmdb_id"`
+	Title          string `json:"title"`
+	Overview       string `json:"overview"`
+	SeriesTitle    string `json:"series_title,omitempty"`
+	SeriesOverview string `json:"series_overview,omitempty"`
+	Year           int64  `json:"year"`
+	FSKRating      int64  `json:"fsk_rating"`
+	PosterURL      string `json:"poster_url"`
+	BackdropURL    string `json:"backdrop_url"`
+	PosterPath     string `json:"poster_path"`
+	BackdropPath   string `json:"backdrop_path"`
 }
 
 // RematchItem fetches metadata by TMDB ID or search query (TMDB primary, automatic iTunes/TVMaze fallback)
@@ -222,7 +224,25 @@ func (s *Scraper) RematchItem(ctx context.Context, mediaID string, tmdbID int64,
 			BackdropPath: backdropPath,
 			ID:           item.ID,
 		})
-		return uErr
+		if uErr != nil {
+			return uErr
+		}
+		// Keep parent series table enriched with the series-level poster, backdrop, overview & year
+		if item.Type == "episode" && item.SeriesID.Valid {
+			if existingSeries, sErr := q.GetSeriesByID(ctx, item.SeriesID.String); sErr == nil {
+				_, _ = q.UpdateSeriesMetadata(ctx, sqlcgen.UpdateSeriesMetadataParams{
+					Title:        firstNonEmpty(matched.SeriesTitle, existingSeries.Title),
+					Overview:     firstNonEmpty(matched.SeriesOverview, existingSeries.Overview, matched.Overview),
+					Year:         firstNonZero(matched.Year, existingSeries.Year),
+					TmdbID:       firstNonZero(matched.TMDBID, existingSeries.TmdbID),
+					FskRating:    firstNonZero(matched.FSKRating, existingSeries.FskRating),
+					PosterPath:   firstNonEmpty(posterPath, existingSeries.PosterPath),
+					BackdropPath: firstNonEmpty(backdropPath, existingSeries.BackdropPath),
+					ID:           existingSeries.ID,
+				})
+			}
+		}
+		return nil
 	})
 	return updated, err
 }
@@ -400,13 +420,15 @@ func (s *Scraper) fetchTMDBByID(ctx context.Context, apiKey string, item sqlcgen
 	}
 
 	return MatchResult{
-		TMDBID:      resp.ID,
-		Title:       title,
-		Overview:    overview,
-		Year:        year,
-		FSKRating:   fsk,
-		PosterURL:   posterURL,
-		BackdropURL: backdropURL,
+		TMDBID:         resp.ID,
+		Title:          title,
+		Overview:       overview,
+		SeriesTitle:    firstNonEmpty(resp.Name, resp.Title),
+		SeriesOverview: resp.Overview,
+		Year:           year,
+		FSKRating:      fsk,
+		PosterURL:      posterURL,
+		BackdropURL:    backdropURL,
 	}, nil
 }
 
@@ -564,12 +586,14 @@ func (s *Scraper) searchTVMaze(ctx context.Context, seriesTitle string, season, 
 	}
 
 	return MatchResult{
-		Title:       title,
-		Overview:    overview,
-		Year:        year,
-		FSKRating:   12,
-		PosterURL:   posterURL,
-		BackdropURL: backdropURL,
+		Title:          title,
+		Overview:       overview,
+		SeriesTitle:    show.Name,
+		SeriesOverview: stripHTML(show.Summary),
+		Year:           year,
+		FSKRating:      12,
+		PosterURL:      posterURL,
+		BackdropURL:    backdropURL,
 	}, nil
 }
 
