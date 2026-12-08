@@ -1,0 +1,39 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Go
+/server/kalenda-server
+/server/bin/
+/server/*.db
+/server/*.db-wal
+/server/*.db-shm
+/server/coverage.out
+/server/internal/webui/dist/*
+!/server/internal/webui/dist/.gitkeep
+
+# Web (SvelteKit)
+/web/node_modules/
+/web/.svelte-kit/
+/web/build/
+/web/test-results/
+/web/playwright-report/
+
+# Android
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Local runtime data
+/data/
+/media/
+/cache/
+.env
+.env.local

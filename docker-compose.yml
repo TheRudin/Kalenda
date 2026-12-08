@@ -1,0 +1,51 @@
+services:
+  kalenda:
+    build: .
+    image: ghcr.io/therudin/kalenda:latest
+    container_name: kalenda-server
+    restart: unless-stopped
+    ports:
+      - "8096:8096"
+    environment:
+      KALENDA_LISTEN_ADDR: ":8096"
+      KALENDA_DATA_DIR: "/data"
+      KALENDA_MEDIA_DIRS: "/media/movies,/media/series"
+      KALENDA_TRANSCODE_DIR: "/dev/shm/kalenda"
+      KALENDA_HWACCEL: "vaapi"
+      KALENDA_VAAPI_DEVICE: "/dev/dri/renderD128"
+      KALENDA_JWT_SECRET: "${KALENDA_JWT_SECRET:-change-me-to-a-long-random-secret}"
+      KALENDA_TMDB_API_KEY: "${KALENDA_TMDB_API_KEY:-}"
+      KALENDA_ADMIN_USER: "${KALENDA_ADMIN_USER:-admin}"
+      KALENDA_ADMIN_PASS: "${KALENDA_ADMIN_PASS:-kalenda123}"
+    devices:
+      # GPU Passthrough for Intel QSV / VA-API & Vulkan libplacebo HDR->SDR Tone Mapping
+      - /dev/dri:/dev/dri
+    tmpfs:
+      # Fast RAM-disk for HLS fMP4 segments (auto-cleaned after 30s inactivity)
+      - /dev/shm/kalenda:rw,size=2g
+    volumes:
+      - kalenda_data:/data
+      # Read-only media mounts (zero risk of accidental deletion)
+      - ./media/movies:/media/movies:ro
+      - ./media/series:/media/series:ro
+
+  # Optional TLS Reverse Proxy for remote streaming
+  caddy:
+    image: caddy:2-alpine
+    container_name: kalenda-caddy
+    restart: unless-stopped
+    profiles: ["tls"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - kalenda
+
+volumes:
+  kalenda_data:
+  caddy_data:
+  caddy_config:

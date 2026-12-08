@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 112" fill="none" role="img" aria-label="Kalenda Logo Wordmark">
+  <defs>
+    <linearGradient id="bg" x1="8" y1="6" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1033"/>
+      <stop offset="100%" stop-color="#0B0714"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="18" y1="18" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="50%" stop-color="#9333EA"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="ear" x1="22" y1="26" x2="64" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E9D5FF"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="word" x1="130" y1="24" x2="395" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#E9D5FF"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="104" height="104" rx="24" fill="url(#bg)" stroke="#A855F7" stroke-opacity="0.35" stroke-width="2"/>
+  <g transform="scale(0.875)">
+    <path d="M40 34C56 26 78 28 89 40C99 51 102 66 96 79C91 90 80 96 70 96C62 96 58 91 58 85C58 79 63 75 69 75C73 75 76 77 77 80C82 78 85 71 84 63C82 51 73 43 60 43H44C34 43 26 51 26 62V86C26 91.5 30.5 96 36 96H45C49.5 96 53 92.5 53 88V72"
+          stroke="url(#violet)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M27 57C27 42 39 32 54 33C64 34 71 42 71 53C71 65 62 74 49 74H40"
+          fill="url(#ear)" fill-opacity="0.18" stroke="url(#ear)" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M84 74C89 77 95 76 100 71" stroke="#F5D0FE" stroke-width="4.5" stroke-linecap="round"/>
+    <circle cx="74" cy="53" r="3.6" fill="#F5D0FE"/>
+  </g>
+  <text x="130" y="66" font-family="Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.5" fill="url(#word)">Kalenda.</text>
+  <text x="132" y="90" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" letter-spacing="2.8" fill="#A855F7">DIRECT-PLAY 4K HDR MEDIA SERVER</text>
+</svg>

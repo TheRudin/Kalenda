@@ -1,0 +1,9 @@
+# Replace with your domain for automatic Let's Encrypt TLS
+kalenda.example.com {
+	encode zstd gzip
+
+	reverse_proxy kalenda:8096 {
+		flush_interval -1
+		header_up X-Real-IP {remote_host}
+	}
+}

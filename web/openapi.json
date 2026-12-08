@@ -1,0 +1,2482 @@
+{
+  "components": {
+    "schemas": {
+      "AdminSessionsResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AdminSessionsResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active_direct": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "active_transcode": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_alloc_mb": {
+            "format": "double",
+            "type": "number"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/SessionInfo"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "shm_dir": {
+            "type": "string"
+          },
+          "shm_used_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions",
+          "shm_dir",
+          "shm_used_bytes",
+          "memory_alloc_mb",
+          "active_direct",
+          "active_transcode"
+        ],
+        "type": "object"
+      },
+      "AuthResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AuthResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "access_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserDTO"
+          }
+        },
+        "required": [
+          "access_token",
+          "refresh_token",
+          "expires_at",
+          "user",
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "BackupResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BackupResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "backup_path": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backup_path",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ClientCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "max_bitrate_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "supported_audio": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "supported_containers": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "supported_hdr": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "supported_video": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "supports_10bit": {
+            "type": "boolean"
+          },
+          "supports_dv_p7_to_p8": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "platform",
+          "supported_containers",
+          "supported_video",
+          "supported_audio",
+          "supported_hdr",
+          "supports_10bit",
+          "max_bitrate_bps",
+          "supports_dv_p7_to_p8"
+        ],
+        "type": "object"
+      },
+      "CreateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateProfileInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "avatar_color": {
+            "default": "#9333EA",
+            "type": "string"
+          },
+          "force_sub_enabled": {
+            "default": true,
+            "type": "boolean"
+          },
+          "max_fsk": {
+            "default": 18,
+            "format": "int64",
+            "maximum": 18,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "pref_audio_lang": {
+            "default": "ger",
+            "type": "string"
+          },
+          "pref_sub_lang": {
+            "default": "ger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "avatar_color",
+          "max_fsk",
+          "pref_audio_lang",
+          "pref_sub_lang",
+          "force_sub_enabled"
+        ],
+        "type": "object"
+      },
+      "CreateWebhookInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateWebhookInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "events": {
+            "default": "playback.start,playback.pause,playback.stop",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "secret",
+          "events"
+        ],
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "description": "Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'",
+            "type": "string"
+          },
+          "message": {
+            "description": "Error message text",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value at the given location"
+          }
+        },
+        "type": "object"
+      },
+      "ErrorModel": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ErrorModel.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "detail": {
+            "description": "A human-readable explanation specific to this occurrence of the problem.",
+            "examples": [
+              "Property foo is required but is missing."
+            ],
+            "type": "string"
+          },
+          "errors": {
+            "description": "Optional list of individual error details",
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "instance": {
+            "description": "A URI reference that identifies the specific occurrence of the problem.",
+            "examples": [
+              "https://example.com/error-log/abc123"
+            ],
+            "format": "uri",
+            "type": "string"
+          },
+          "status": {
+            "description": "HTTP status code",
+            "examples": [
+              400
+            ],
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short, human-readable summary of the problem type. This value should not change between occurrences of the error.",
+            "examples": [
+              "Bad Request"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "default": "about:blank",
+            "description": "A URI reference to human-readable documentation for the error.",
+            "examples": [
+              "https://example.com/errors/example"
+            ],
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "HealthResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HealthResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "hw_accel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "transcode_dir": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "hw_accel",
+          "transcode_dir"
+        ],
+        "type": "object"
+      },
+      "ListItemsResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListItemsResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MediaItemDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ListWebhooksResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ListWebhooksResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "webhooks": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "webhooks"
+        ],
+        "type": "object"
+      },
+      "LoginInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/LoginInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "password": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "username": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "type": "object"
+      },
+      "MeResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MeResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserDTO"
+          }
+        },
+        "required": [
+          "user",
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "MediaItemDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/MediaItemDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "added_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "backdrop_path": {
+            "type": "string"
+          },
+          "bitrate_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "container": {
+            "type": "string"
+          },
+          "credits_start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "episode_number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fsk_rating": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "height": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "intro_end_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "intro_start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_watched": {
+            "type": "boolean"
+          },
+          "next_episode_id": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "position_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "poster_path": {
+            "type": "string"
+          },
+          "season_number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "streams": {
+            "items": {
+              "$ref": "#/components/schemas/MediaStreamDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "trickplay_path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "width": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "year": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "overview",
+          "year",
+          "season_number",
+          "episode_number",
+          "file_size",
+          "duration_ms",
+          "bitrate_bps",
+          "width",
+          "height",
+          "container",
+          "tmdb_id",
+          "fsk_rating",
+          "poster_path",
+          "backdrop_path",
+          "trickplay_path",
+          "intro_start_ms",
+          "intro_end_ms",
+          "credits_start_ms",
+          "added_at",
+          "position_ms",
+          "is_watched",
+          "streams"
+        ],
+        "type": "object"
+      },
+      "MediaStreamDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "bit_depth": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "channels": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "codec": {
+            "type": "string"
+          },
+          "external_path": {
+            "type": "string"
+          },
+          "hdr_format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "is_forced": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "stream_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stream_type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stream_index",
+          "stream_type",
+          "codec",
+          "profile",
+          "language",
+          "title",
+          "bit_depth",
+          "hdr_format",
+          "channels",
+          "is_forced",
+          "is_default"
+        ],
+        "type": "object"
+      },
+      "NegotiateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/NegotiateInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ClientCapabilities"
+          },
+          "media_id": {
+            "type": "string"
+          },
+          "profile_id": {
+            "type": "string"
+          },
+          "start_seconds": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "media_id",
+          "profile_id",
+          "start_seconds",
+          "capabilities"
+        ],
+        "type": "object"
+      },
+      "NegotiateResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/NegotiateResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Result"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "stream_url": {
+            "type": "string"
+          },
+          "subtitle_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "stream_url",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "ProfileDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ProfileDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "avatar_color": {
+            "type": "string"
+          },
+          "force_sub_enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_fsk": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pref_audio_lang": {
+            "type": "string"
+          },
+          "pref_sub_lang": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "avatar_color",
+          "max_fsk",
+          "pref_audio_lang",
+          "pref_sub_lang",
+          "force_sub_enabled"
+        ],
+        "type": "object"
+      },
+      "ProfilesResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ProfilesResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileDTO"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profiles"
+        ],
+        "type": "object"
+      },
+      "ProgressInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ProgressInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "event": {
+            "description": "Optional webhook trigger: playback.start, playback.pause, playback.stop",
+            "type": "string"
+          },
+          "is_watched": {
+            "type": "boolean"
+          },
+          "media_id": {
+            "type": "string"
+          },
+          "position_ms": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "profile_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "media_id",
+          "position_ms",
+          "is_watched",
+          "event"
+        ],
+        "type": "object"
+      },
+      "ProgressResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ProgressResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "is_watched": {
+            "type": "boolean"
+          },
+          "media_id": {
+            "type": "string"
+          },
+          "position_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "profile_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "media_id",
+          "position_ms",
+          "is_watched",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "RefreshInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RefreshInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "refresh_token"
+        ],
+        "type": "object"
+      },
+      "RematchInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/RematchInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tmdb_id",
+          "query"
+        ],
+        "type": "object"
+      },
+      "Result": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_copy": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "selected_audio": {
+            "$ref": "#/components/schemas/StreamInfo"
+          },
+          "selected_subtitle": {
+            "$ref": "#/components/schemas/StreamInfo"
+          },
+          "stage": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "target_audio_codec": {
+            "type": "string"
+          },
+          "target_bitrate_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "target_video_codec": {
+            "type": "string"
+          },
+          "tone_map_hdr_to_sdr": {
+            "type": "boolean"
+          },
+          "video_copy": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "stage",
+          "reason",
+          "video_copy",
+          "audio_copy",
+          "tone_map_hdr_to_sdr",
+          "target_video_codec",
+          "target_audio_codec",
+          "target_bitrate_bps"
+        ],
+        "type": "object"
+      },
+      "ScanStats": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ScanStats.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "errors": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scanned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subtitles": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scanned",
+          "skipped",
+          "errors",
+          "subtitles"
+        ],
+        "type": "object"
+      },
+      "SessionInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "bitrate_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "client": {
+            "type": "string"
+          },
+          "fps": {
+            "format": "double",
+            "type": "number"
+          },
+          "hw_accel": {
+            "type": "string"
+          },
+          "is_direct_play": {
+            "type": "boolean"
+          },
+          "last_access_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "media_id": {
+            "type": "string"
+          },
+          "media_title": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "profile_name": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "work_dir_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "media_id",
+          "media_title",
+          "username",
+          "profile_name",
+          "client",
+          "mode",
+          "hw_accel",
+          "bitrate_bps",
+          "fps",
+          "started_at",
+          "last_access_at",
+          "work_dir_bytes",
+          "is_direct_play"
+        ],
+        "type": "object"
+      },
+      "StatusResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StatusResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "StreamInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "bit_depth": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "channels": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "codec": {
+            "type": "string"
+          },
+          "external_path": {
+            "type": "string"
+          },
+          "hdr_format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "is_forced": {
+            "type": "boolean"
+          },
+          "language": {
+            "type": "string"
+          },
+          "stream_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "stream_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "stream_index",
+          "stream_type",
+          "codec",
+          "language",
+          "bit_depth",
+          "hdr_format",
+          "channels",
+          "is_forced",
+          "is_default"
+        ],
+        "type": "object"
+      },
+      "UpdateProfileInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateProfileInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "avatar_color": {
+            "default": "#9333EA",
+            "type": "string"
+          },
+          "force_sub_enabled": {
+            "type": "boolean"
+          },
+          "max_fsk": {
+            "format": "int64",
+            "maximum": 18,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "pref_audio_lang": {
+            "default": "ger",
+            "type": "string"
+          },
+          "pref_sub_lang": {
+            "default": "ger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "avatar_color",
+          "max_fsk",
+          "pref_audio_lang",
+          "pref_sub_lang",
+          "force_sub_enabled"
+        ],
+        "type": "object"
+      },
+      "UserDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "role"
+        ],
+        "type": "object"
+      },
+      "WebhookDTO": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/WebhookDTO.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "events",
+          "enabled"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "High-performance self-hosted 4K HEVC 10-bit HDR media server (Direct-Play-First, GPU Transcoding Fallback).",
+    "title": "Kalenda Media Server API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/admin/backup": {
+      "post": {
+        "operationId": "triggerAdminBackup",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create an online SQLite WAL snapshot backup (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/admin/sessions": {
+      "get": {
+        "operationId": "listAdminSessions",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSessionsResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List active Direct Play \u0026 GPU Transcode sessions and /dev/shm usage (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/admin/sessions/{session_id}": {
+      "delete": {
+        "operationId": "killAdminSession",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Terminate an active streaming/transcoding session and clean up /dev/shm (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/admin/webhooks": {
+      "get": {
+        "operationId": "listWebhooks",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWebhooksResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List configured Smart-Home event webhooks (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "operationId": "createWebhook",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebhookInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Register a Smart-Home playback webhook (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/admin/webhooks/{id}": {
+      "delete": {
+        "operationId": "deleteWebhook",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete a webhook (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "authLogin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Authenticate with username and password (Argon2id + JWT)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "authMe",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get current authenticated user and profiles",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "operationId": "authRefresh",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Rotate refresh token and issue a fresh JWT pair",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Server health check",
+        "tags": [
+          "System"
+        ]
+      }
+    },
+    "/api/v1/library/continue-watching": {
+      "get": {
+        "operationId": "listContinueWatching",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItemsResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List in-progress items for the active profile",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/items": {
+      "get": {
+        "operationId": "listLibraryItems",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Active profile ID for FSK filtering and progress",
+            "explode": false,
+            "in": "query",
+            "name": "profile_id",
+            "schema": {
+              "description": "Active profile ID for FSK filtering and progress",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by movie or episode",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "Filter by movie or episode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive search term",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Case-insensitive search term",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 60,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListItemsResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List movies and episodes filtered by profile max_fsk, type, and search query",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/items/{id}": {
+      "get": {
+        "operationId": "getLibraryItem",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "profile_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaItemDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get media item details, streams, chapters, and next episode",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/items/{id}/rematch": {
+      "put": {
+        "operationId": "rematchLibraryItem",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RematchInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaItemDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Manually rematch a media item against TMDB (Admin)",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/scan": {
+      "post": {
+        "operationId": "triggerLibraryScan",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStats"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Trigger a parallel filesystem media scan (Admin)",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/playback/negotiate": {
+      "post": {
+        "operationId": "negotiatePlayback",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NegotiateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NegotiateResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Negotiate Direct Play vs Remux vs Audio Transcode vs GPU Tone-Mapped HLS",
+        "tags": [
+          "Playback"
+        ]
+      }
+    },
+    "/api/v1/playback/progress": {
+      "post": {
+        "operationId": "updatePlaybackProgress",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sync playback position and watched status for a profile",
+        "tags": [
+          "Playback"
+        ]
+      }
+    },
+    "/api/v1/profiles": {
+      "get": {
+        "operationId": "listProfiles",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilesResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List user profiles",
+        "tags": [
+          "Profiles"
+        ]
+      },
+      "post": {
+        "operationId": "createProfile",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a viewing profile with FSK and language preferences",
+        "tags": [
+          "Profiles"
+        ]
+      }
+    },
+    "/api/v1/profiles/{id}": {
+      "delete": {
+        "operationId": "deleteProfile",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete a viewing profile",
+        "tags": [
+          "Profiles"
+        ]
+      },
+      "put": {
+        "operationId": "updateProfile",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileDTO"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Update profile preferences and max FSK rating",
+        "tags": [
+          "Profiles"
+        ]
+      }
+    }
+  }
+}

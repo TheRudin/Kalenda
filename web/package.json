@@ -1,0 +1,32 @@
+{
+  "name": "kalenda-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "gen:api": "openapi-typescript ./openapi.json -o ./src/lib/api/schema.d.ts",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.1",
+    "@sveltejs/adapter-static": "^3.0.8",
+    "@sveltejs/kit": "^2.19.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tailwindcss/vite": "^4.0.14",
+    "openapi-typescript": "^7.6.1",
+    "svelte": "^5.22.0",
+    "svelte-check": "^4.1.4",
+    "tailwindcss": "^4.0.14",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.20",
+    "lucide-svelte": "^0.479.0",
+    "openapi-fetch": "^0.13.5"
+  }
+}

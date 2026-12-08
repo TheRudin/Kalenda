@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+:root {
+  --surface-canvas-dark: #07050e;
+  --surface-elevated-dark: #110d1e;
+  --surface-glass-dark: rgba(19, 14, 34, 0.72);
+  --surface-canvas-light: #0a0714;
+  --surface-elevated-light: #140f24;
+
+  --accent-primary: #a855f7;
+  --accent-strong: #7c3aed;
+  --accent-indigo: #6366f1;
+  --accent-glow: rgba(168, 85, 247, 0.28);
+  --border-subtle: rgba(168, 85, 247, 0.16);
+  --border-strong: rgba(192, 132, 252, 0.42);
+
+  --text-primary: #f8f7fc;
+  --text-secondary: #b4a9cc;
+  --text-muted: #7a6f96;
+
+  --scrollbar-track: #0b0816;
+  --scrollbar-thumb: #3c2966;
+
+  /* Kalenda is a cinematic streaming platform: enforce dark scheme for native controls & canvas */
+  color-scheme: dark;
+  accent-color: var(--accent-primary);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+html,
+body {
+  background-color: var(--surface-canvas-dark);
+  color: var(--text-primary);
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  min-height: 100dvh;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-image:
+    radial-gradient(60% 45% at 18% 0%, rgba(124, 58, 237, 0.18), transparent 65%),
+    radial-gradient(50% 40% at 85% 10%, rgba(99, 102, 241, 0.12), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* Native Modal Dialog best practices (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  background: #120d22;
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 1.25rem;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(168, 85, 247, 0.15);
+  max-width: min(34rem, calc(100vw - 2rem));
+  width: 100%;
+  padding: 0;
+}
+
+dialog::backdrop {
+  background: rgba(5, 3, 12, 0.78);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Semantic Card with Container Queries & Stretched Link */
+.media-card {
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(24, 18, 43, 0.88), rgba(13, 10, 24, 0.96));
+  border: 1px solid var(--border-subtle);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.media-card a.card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.media-card a.card-link:focus-visible {
+  outline: none;
+}
+
+.media-card:has(a.card-link:hover) {
+  transform: translateY(-4px) scale(1.015);
+  border-color: var(--border-strong);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 28px rgba(147, 51, 234, 0.22);
+}
+
+.media-card:has(a.card-link:focus-visible) {
+  outline: 2px solid #c084fc;
+  outline-offset: 3px;
+}
+
+.media-card:has(a.card-link) a:not(.card-link),
+.media-card:has(a.card-link) button {
+  position: relative;
+  z-index: 1;
+}
+
+/* Glass Surface Utility */
+.kalenda-glass {
+  background: rgba(17, 13, 30, 0.76);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+}
+
+.kalenda-btn-primary {
+  background: linear-gradient(135deg, #a855f7 0%, #7c3aed 55%, #6366f1 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(124, 58, 237, 0.36);
+  transition: filter 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.kalenda-btn-primary:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 30px rgba(147, 51, 234, 0.48);
+}
+
+.kalenda-btn-primary:active {
+  transform: translateY(0);
+}
