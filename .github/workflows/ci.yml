@@ -6,9 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -143,14 +144,46 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Generate lowercase GHCR tags & OCI metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+
       - name: Build (and push on main/tags) Multi-Arch Docker Image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/kalenda:latest
-            ghcr.io/${{ github.repository_owner }}/kalenda:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  github-release:
+    name: Publish GitHub Release with Android APKs
+    runs-on: ubuntu-latest
+    needs: [android-build, docker-verify]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kalenda-android-apks
+          path: release-apks
+
+      - name: Prepare APK filenames
+        run: |
+          mkdir -p release-assets
+          cp release-apks/app-tv/build/outputs/apk/debug/*.apk release-assets/kalenda-tv.apk
+          cp release-apks/app-mobile/build/outputs/apk/debug/*.apk release-assets/kalenda-mobile.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*.apk
+          generate_release_notes: true
