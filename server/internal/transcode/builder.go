@@ -93,6 +93,9 @@ func BuildFFmpegArgs(spec CommandSpec) []string {
 	}
 
 	args = append(args, "-i", spec.InputPath)
+	if spec.StartSeconds > 0 {
+		args = append(args, "-avoid_negative_ts", "make_zero")
+	}
 
 	// Stream mapping: primary video + selected audio (if available)
 	args = append(args, "-map", "0:v:0")

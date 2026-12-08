@@ -33,6 +33,11 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -50,6 +55,9 @@ import dev.kalenda.core.player.KalendaPlayerFactory
 import dev.kalenda.core.player.SubtitleDelayCalculator
 import dev.kalenda.core.storage.KalendaPreferences
 import dev.kalenda.core.storage.StoredSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -170,7 +178,8 @@ fun KalendaTvRoot() {
     }
 
     DisposableEffect(apiClient) {
-        onDispose { apiClient?.close() }
+        val clientToClose = apiClient
+        onDispose { clientToClose?.close() }
     }
 
     if (!booted) {
@@ -437,7 +446,6 @@ fun KalendaTvRoot() {
                     onLogout = {
                         scope.launch {
                             prefs.clearTokens()
-                            apiClient?.close()
                             apiClient = null
                             movies = emptyList()
                             seriesList = emptyList()
@@ -1336,20 +1344,90 @@ fun TvCinemaPlayerScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val initialStartMs = remember(item.id) {
+        if (item.positionMs > 5000 && !item.isWatched) item.positionMs else 0L
+    }
+
+    var currentNegotiated by remember(negotiated.sessionId) { mutableStateOf(negotiated) }
+    var isDirectPlay by remember(negotiated.sessionId) { mutableStateOf(negotiated.decision.mode == "DIRECT_PLAY") }
+    var seekOffsetMs by remember(negotiated.sessionId) {
+        mutableLongStateOf(if (negotiated.decision.mode == "DIRECT_PLAY") 0L else initialStartMs)
+    }
+
     var showHud by remember { mutableStateOf(true) }
+    var hudPing by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(true) }
-    var positionMs by remember { mutableLongStateOf(item.positionMs) }
-    var durationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(1L)) }
+    var isSeekingServer by remember { mutableStateOf(false) }
+    var absolutePositionMs by remember { mutableLongStateOf(initialStartMs) }
+    // True full movie/episode duration from metadata — never shrinks or recalculates during HLS playback
+    var totalDurationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(1L)) }
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
 
     val exoPlayer = remember {
         KalendaPlayerFactory.createExoPlayer(context).apply {
             setMediaItem(KalendaPlayerFactory.buildMediaItem(apiClient.resolveAbsoluteUrl(negotiated.streamUrl)))
             prepare()
-            if (item.positionMs > 5000 && !item.isWatched && negotiated.decision.mode == "DIRECT_PLAY") {
-                seekTo(item.positionMs)
+            if (initialStartMs > 5000L && negotiated.decision.mode == "DIRECT_PLAY") {
+                seekTo(initialStartMs)
             }
             playWhenReady = true
+        }
+    }
+
+    fun bumpHud() {
+        showHud = true
+        hudPing++
+    }
+
+    fun seekToAbsolute(targetMs: Long) {
+        val maxMs = (totalDurationMs - 1_000L).coerceAtLeast(0L)
+        val clamped = targetMs.coerceIn(0L, maxMs)
+        bumpHud()
+
+        if (isDirectPlay) {
+            exoPlayer.seekTo(clamped)
+            absolutePositionMs = clamped
+            return
+        }
+
+        // For HLS: seek instantly inside already-transcoded range if available
+        val hlsDur = exoPlayer.duration.coerceAtLeast(0L)
+        if (clamped >= seekOffsetMs && clamped <= seekOffsetMs + (hlsDur - 1_000L).coerceAtLeast(0L)) {
+            exoPlayer.seekTo((clamped - seekOffsetMs).coerceAtLeast(0L))
+            absolutePositionMs = clamped
+            return
+        }
+
+        // Otherwise trigger Server Fast-Seek (-ss before -i)
+        scope.launch {
+            isSeekingServer = true
+            absolutePositionMs = clamped
+            runCatching {
+                val neg = apiClient.negotiatePlayback(
+                    NegotiateRequest(
+                        mediaId = item.id,
+                        profileId = profileId,
+                        startSeconds = clamped / 1000.0,
+                        capabilities = KalendaPlayerFactory.HomaticsTvCapabilities
+                    )
+                )
+                currentNegotiated = neg
+                isDirectPlay = neg.decision.mode == "DIRECT_PLAY"
+                seekOffsetMs = if (isDirectPlay) 0L else clamped
+                exoPlayer.setMediaItem(KalendaPlayerFactory.buildMediaItem(apiClient.resolveAbsoluteUrl(neg.streamUrl)))
+                exoPlayer.prepare()
+                if (isDirectPlay) exoPlayer.seekTo(clamped)
+                exoPlayer.playWhenReady = true
+            }
+            isSeekingServer = false
+        }
+    }
+
+    // Auto-hide Cinema HUD after 5 seconds while playing
+    LaunchedEffect(showHud, isPlaying, hudPing) {
+        if (showHud && isPlaying) {
+            delay(5_000L)
+            if (isPlaying) showHud = false
         }
     }
 
@@ -1358,8 +1436,14 @@ fun TvCinemaPlayerScreen(
         var tick = 0
         while (true) {
             delay(1_000L)
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
+            if (!isSeekingServer) {
+                val playerPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val abs = if (isDirectPlay) playerPos else seekOffsetMs + playerPos
+                absolutePositionMs = abs.coerceAtMost(totalDurationMs)
+                if (item.durationMs <= 0L && isDirectPlay && exoPlayer.duration > 0L) {
+                    totalDurationMs = exoPlayer.duration
+                }
+            }
             isPlaying = exoPlayer.isPlaying
             tick++
             if (tick % 10 == 0) {
@@ -1368,8 +1452,8 @@ fun TvCinemaPlayerScreen(
                         ProgressRequest(
                             profileId = profileId,
                             mediaId = item.id,
-                            positionMs = positionMs,
-                            isWatched = positionMs.toDouble() / durationMs.toDouble() >= 0.92
+                            positionMs = absolutePositionMs,
+                            isWatched = totalDurationMs > 0 && absolutePositionMs.toDouble() / totalDurationMs.toDouble() >= 0.92
                         )
                     )
                 }
@@ -1377,30 +1461,86 @@ fun TvCinemaPlayerScreen(
         }
     }
 
-    DisposableEffect(negotiated.sessionId) {
+    DisposableEffect(item.id) {
         onDispose {
-            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalPos = absolutePositionMs
+            val finalDur = totalDurationMs
+            val sid = currentNegotiated.sessionId
             exoPlayer.release()
-            scope.launch {
+            // Detach cleanup scope so it finishes reliably even after leaving TvCinemaPlayerScreen
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 runCatching {
                     apiClient.syncProgress(
                         ProgressRequest(
                             profileId = profileId,
                             mediaId = item.id,
                             positionMs = finalPos,
-                            isWatched = finalPos.toDouble() / durationMs.toDouble() >= 0.92,
+                            isWatched = finalDur > 0 && finalPos.toDouble() / finalDur.toDouble() >= 0.92,
                             event = "playback.stop"
                         )
                     )
-                    apiClient.stopHlsSession(negotiated.sessionId)
+                    apiClient.stopHlsSession(sid)
                 }
             }
         }
     }
 
-    val inIntro = item.introEndMs > item.introStartMs && positionMs in item.introStartMs until item.introEndMs
+    val inIntro = item.introEndMs > item.introStartMs && absolutePositionMs in item.introStartMs until item.introEndMs
+    val episodeSubtitle = if (item.type == "episode" && item.seasonNumber > 0) {
+        "Staffel ${item.seasonNumber} · Folge ${item.episodeNumber}"
+    } else ""
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.MediaPlayPause, Key.Spacebar -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        bumpHud()
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        seekToAbsolute(absolutePositionMs - 15_000L)
+                        true
+                    }
+                    Key.MediaFastForward -> {
+                        seekToAbsolute(absolutePositionMs + 15_000L)
+                        true
+                    }
+                    Key.DirectionLeft -> {
+                        if (!showHud) {
+                            seekToAbsolute(absolutePositionMs - 10_000L)
+                            true
+                        } else {
+                            bumpHud()
+                            false
+                        }
+                    }
+                    Key.DirectionRight -> {
+                        if (!showHud) {
+                            seekToAbsolute(absolutePositionMs + 10_000L)
+                            true
+                        } else {
+                            bumpHud()
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.DirectionUp, Key.DirectionDown -> {
+                        if (!showHud) {
+                            bumpHud()
+                            true
+                        } else {
+                            bumpHud()
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+    ) {
         // Mandatory SurfaceView for HDR10/HDR10+/Dolby Vision & 24p Frame-Rate-Matching
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -1411,101 +1551,214 @@ fun TvCinemaPlayerScreen(
             }
         )
 
+        // Fast-Seek Loading Pill
+        if (isSeekingServer) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(KalendaColors.SurfaceGlass)
+                    .border(1.dp, KalendaColors.BorderFocus, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = KalendaColors.PurpleLight,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "Springe zu ${formatTimecodeMs(absolutePositionMs)}…",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
         if (showHud) {
-            // Top bar
+            // Top Kalenda Cinema Bar
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .padding(24.dp),
+                    .background(Brush.verticalGradient(listOf(Color(0xE6080512), Color(0x80080512), Color.Transparent)))
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(item.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KalendaColors.SurfaceGlass)
+                            .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_kalenda_elephant),
+                            contentDescription = "Kalenda",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = item.title,
+                            color = Color.White,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (episodeSubtitle.isNotBlank()) {
+                            Text(
+                                text = episodeSubtitle,
+                                color = KalendaColors.PurpleLight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionButton(label = "HUD ausblenden", primary = false) { showHud = false }
-                    TvActionButton(label = "Beenden", primary = false, onClick = onExit)
+                    TvActionButton(label = "Ausblenden", primary = false) { showHud = false }
+                    TvActionButton(label = "← Zurück", primary = false, onClick = onExit)
                 }
             }
 
-            // Bottom transport bar
+            // Bottom Kalenda Cinema Control Dock
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                    .padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC080512), Color(0xF5080512))))
+                    .padding(horizontal = 32.dp, vertical = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Progress bar
-                val ratio = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color.White.copy(alpha = 0.22f))
-                ) {
+                // True Full-Duration Scrubber Bar (never recalculates!)
+                val ratio = (absolutePositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(ratio)
-                            .background(Brush.horizontalGradient(listOf(KalendaColors.PurpleLight, KalendaColors.Indigo)))
-                    )
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(ratio)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(KalendaColors.Purple, KalendaColors.PurpleLight, KalendaColors.Indigo)
+                                    )
+                                )
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = formatTimecodeMs(absolutePositionMs),
+                            color = Color.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = formatTimecodeMs(totalDurationMs),
+                            color = KalendaColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
+                // Transport Controls Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvActionButton(label = "⏪ -30s", primary = false) {
+                            seekToAbsolute(absolutePositionMs - 30_000L)
+                        }
                         TvActionButton(label = "⏪ -10s", primary = false) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            seekToAbsolute(absolutePositionMs - 10_000L)
                         }
                         TvActionButton(label = if (isPlaying) "❚❚ Pause" else "▶ Weiter", primary = true) {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            bumpHud()
                         }
                         TvActionButton(label = "+10s ⏩", primary = false) {
-                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                            seekToAbsolute(absolutePositionMs + 10_000L)
                         }
-                        TvActionButton(label = "Sub -100ms", primary = false) {
-                            subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, -100)
-                        }
-                        TvActionButton(label = "Sub +100ms", primary = false) {
-                            subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, 100)
+                        TvActionButton(label = "+30s ⏩", primary = false) {
+                            seekToAbsolute(absolutePositionMs + 30_000L)
                         }
                     }
-                    Text(
-                        text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)} · Sub ${SubtitleDelayCalculator.formatDelay(subtitleDelayMs)}",
-                        color = KalendaColors.PurpleLight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
+
+                    if (currentNegotiated.subtitleUrl.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TvActionButton(label = "Sub -100ms", primary = false) {
+                                subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, -100)
+                                bumpHud()
+                            }
+                            Text(
+                                text = SubtitleDelayCalculator.formatDelay(subtitleDelayMs),
+                                color = KalendaColors.PurpleLight,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp
+                            )
+                            TvActionButton(label = "Sub +100ms", primary = false) {
+                                subtitleDelayMs = SubtitleDelayCalculator.adjust(subtitleDelayMs, 100)
+                                bumpHud()
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            // Minimal focusable target to bring HUD back with OK button
+            // Invisible focusable target so pressing OK always wakes up the Cinema HUD
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(20.dp)
+                    .size(1.dp)
                     .focusable()
-                    .clickable { showHud = true }
-            ) {
-                TechBadge("OK = Steuerung", Color.Black.copy(alpha = 0.55f))
-            }
+                    .clickable { bumpHud() }
+            )
         }
 
         if (inIntro) {
-            Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = 115.dp)) {
+            Box(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 36.dp, bottom = 148.dp)) {
                 TvActionButton(label = "Intro überspringen →", primary = true) {
-                    exoPlayer.seekTo(item.introEndMs)
+                    seekToAbsolute(item.introEndMs)
                 }
             }
         }
     }
+}
+
+private fun formatTimecodeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
 private fun parseHexColor(hex: String): Color {
