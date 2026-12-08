@@ -57,6 +57,27 @@
         ],
         "type": "object"
       },
+      "AdminSettingsResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/AdminSettingsResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "tmdb_configured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tmdb_configured"
+        ],
+        "type": "object"
+      },
       "AuthResponseBody": {
         "additionalProperties": false,
         "properties": {
@@ -273,6 +294,33 @@
           "url",
           "secret",
           "events"
+        ],
+        "type": "object"
+      },
+      "EnrichResponseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/EnrichResponseBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enriched": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enriched",
+          "failed"
         ],
         "type": "object"
       },
@@ -1223,6 +1271,27 @@
         ],
         "type": "object"
       },
+      "UpdateAdminSettingsInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateAdminSettingsInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "tmdb_api_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tmdb_api_key"
+        ],
+        "type": "object"
+      },
       "UpdateProfileInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -1488,6 +1557,108 @@
           }
         ],
         "summary": "Terminate an active streaming/transcoding session and clean up /dev/shm (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/v1/admin/settings": {
+      "get": {
+        "operationId": "getAdminSettings",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get server metadata settings (Admin)",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "put": {
+        "operationId": "updateAdminSettings",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAdminSettingsInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Save TMDB API key in database and refresh missing covers (Admin)",
         "tags": [
           "Admin"
         ]
@@ -1873,6 +2044,53 @@
           }
         ],
         "summary": "List in-progress items for the active profile",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/v1/library/enrich": {
+      "post": {
+        "operationId": "enrichLibraryMetadata",
+        "parameters": [
+          {
+            "description": "Bearer JWT access token",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer JWT access token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichResponseBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Automatically download missing covers and metadata (TMDB + automatic fallback)",
         "tags": [
           "Library"
         ]

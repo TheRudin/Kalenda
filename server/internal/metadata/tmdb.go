@@ -2,6 +2,8 @@ package metadata
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TheRudin/Kalenda/server/internal/db"
@@ -20,12 +24,22 @@ import (
 )
 
 const (
-	tmdbAPIBase   = "https://api.themoviedb.org/3"
-	tmdbImageBase = "https://image.tmdb.org/t/p/w780"
+	tmdbAPIBase      = "https://api.themoviedb.org/3"
+	tmdbPosterBase   = "https://image.tmdb.org/t/p/w500"
+	tmdbBackdropBase = "https://image.tmdb.org/t/p/w1280"
+	SettingTMDBKey   = "tmdb_api_key"
 )
 
-// Scraper fetches movie/series metadata from TMDB and caches images locally as WebP.
+var (
+	htmlTagPattern    = regexp.MustCompile(`<[^>]*>`)
+	episodeStripRegex = regexp.MustCompile(`(?i)\s+S\d{1,2}E\d{1,3}.*$`)
+)
+
+// Scraper fetches movie/series metadata from TMDB (primary when API key is configured)
+// with automatic zero-config fallbacks (iTunes DE for movies, TVMaze for series),
+// caches all cover artwork locally as WebP, and stores everything permanently in SQLite.
 type Scraper struct {
+	mu            sync.RWMutex
 	apiKey        string
 	imageCacheDir string
 	store         *db.Store
@@ -33,80 +47,166 @@ type Scraper struct {
 	logger        *slog.Logger
 }
 
-// NewScraper creates a TMDB metadata scraper.
-func NewScraper(apiKey, imageCacheDir string, store *db.Store, logger *slog.Logger) *Scraper {
+// NewScraper creates a metadata scraper and restores any saved TMDB API key from SQLite.
+func NewScraper(envAPIKey, imageCacheDir string, store *db.Store, logger *slog.Logger) *Scraper {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	_ = os.MkdirAll(imageCacheDir, 0o755)
+
+	key := strings.TrimSpace(envAPIKey)
+	if key == "" && store != nil {
+		if saved, err := store.ReadQueries().GetSetting(context.Background(), SettingTMDBKey); err == nil && strings.TrimSpace(saved) != "" {
+			key = strings.TrimSpace(saved)
+		}
+	}
+
 	return &Scraper{
-		apiKey:        strings.TrimSpace(apiKey),
+		apiKey:        key,
 		imageCacheDir: imageCacheDir,
 		store:         store,
-		client:        &http.Client{Timeout: 12 * time.Second},
+		client:        newHTTPClient(),
 		logger:        logger,
 	}
 }
 
-// MatchResult represents enriched TMDB metadata for a media item.
+func newHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if certFile := strings.TrimSpace(os.Getenv("SSL_CERT_FILE")); certFile != "" {
+		if pemData, err := os.ReadFile(certFile); err == nil {
+			pool, err := x509.SystemCertPool()
+			if err != nil || pool == nil {
+				pool = x509.NewCertPool()
+			}
+			if pool.AppendCertsFromPEM(pemData) {
+				tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+			}
+		}
+	}
+	return &http.Client{Timeout: 12 * time.Second, Transport: tr}
+}
+
+// SetAPIKey updates the active TMDB API key in memory and persists it in SQLite.
+func (s *Scraper) SetAPIKey(ctx context.Context, key string) error {
+	clean := strings.TrimSpace(key)
+	s.mu.Lock()
+	s.apiKey = clean
+	s.mu.Unlock()
+	if s.store == nil {
+		return nil
+	}
+	return s.store.WithWriteLock(func(q *sqlcgen.Queries) error {
+		return q.UpsertSetting(ctx, sqlcgen.UpsertSettingParams{
+			Key:   SettingTMDBKey,
+			Value: clean,
+		})
+	})
+}
+
+// HasAPIKey returns whether a TMDB API key is configured.
+func (s *Scraper) HasAPIKey() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.apiKey != ""
+}
+
+func (s *Scraper) currentKey() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.apiKey
+}
+
+// MatchResult represents enriched metadata for a media item.
 type MatchResult struct {
 	TMDBID       int64  `json:"tmdb_id"`
 	Title        string `json:"title"`
 	Overview     string `json:"overview"`
 	Year         int64  `json:"year"`
 	FSKRating    int64  `json:"fsk_rating"`
+	PosterURL    string `json:"poster_url"`
+	BackdropURL  string `json:"backdrop_url"`
 	PosterPath   string `json:"poster_path"`
 	BackdropPath string `json:"backdrop_path"`
 }
 
-// RematchItem fetches metadata by TMDB ID (or search query) and updates SQLite + local WebP cache.
+// RematchItem fetches metadata by TMDB ID or search query (TMDB primary, automatic iTunes/TVMaze fallback)
+// and persists title, overview, year, FSK, and locally cached WebP cover/backdrop in SQLite.
 func (s *Scraper) RematchItem(ctx context.Context, mediaID string, tmdbID int64, query string) (sqlcgen.MediaItem, error) {
 	item, err := s.store.ReadQueries().GetMediaItemByID(ctx, mediaID)
 	if err != nil {
 		return sqlcgen.MediaItem{}, err
 	}
 
+	searchTitle := strings.TrimSpace(query)
+	if searchTitle == "" {
+		searchTitle = s.resolveSearchTitle(ctx, item)
+	}
+
+	apiKey := s.currentKey()
 	var matched MatchResult
-	if s.apiKey != "" {
+	var fetchErr error
+
+	if apiKey != "" {
 		if tmdbID > 0 {
-			m, err := s.fetchByID(ctx, item.Type, tmdbID)
-			if err != nil {
-				return sqlcgen.MediaItem{}, err
-			}
-			matched = m
+			matched, fetchErr = s.fetchTMDBByID(ctx, apiKey, item, tmdbID)
 		} else {
-			searchTerm := strings.TrimSpace(query)
-			if searchTerm == "" {
-				searchTerm = item.Title
-			}
-			m, err := s.searchFirst(ctx, item.Type, searchTerm)
-			if err != nil {
-				return sqlcgen.MediaItem{}, err
-			}
-			matched = m
+			matched, fetchErr = s.searchTMDB(ctx, apiKey, item, searchTitle)
 		}
-	} else {
-		// Graceful offline/no-API-key rematch: preserve user-supplied title/tmdb_id cleanly.
-		matched = MatchResult{
-			TMDBID:       tmdbID,
-			Title:        firstNonEmpty(query, item.Title),
-			Overview:     item.Overview,
-			Year:         item.Year,
-			FSKRating:    item.FskRating,
-			PosterPath:   item.PosterPath,
-			BackdropPath: item.BackdropPath,
+		if fetchErr != nil {
+			s.logger.Warn("tmdb lookup failed, trying automatic fallback", "title", searchTitle, "err", fetchErr)
 		}
 	}
 
-	if matched.PosterPath != "" && strings.HasPrefix(matched.PosterPath, "/") {
-		if cached, err := s.cacheImageAsWebP(ctx, matched.PosterPath, fmt.Sprintf("poster_%s_%d.webp", item.ID, matched.TMDBID)); err == nil {
-			matched.PosterPath = "/api/v1/library/images/" + cached
+	// Automatic zero-config fallback when no TMDB key is configured or TMDB lookup failed
+	if matched.PosterURL == "" && matched.Overview == "" {
+		if item.Type == "episode" {
+			if fb, err := s.searchTVMaze(ctx, searchTitle, item.SeasonNumber, item.EpisodeNumber); err == nil {
+				matched = fb
+			}
+		} else {
+			if fb, err := s.searchIMDbAndWikiDE(ctx, searchTitle, item.Year); err == nil {
+				matched = fb
+			}
 		}
 	}
-	if matched.BackdropPath != "" && strings.HasPrefix(matched.BackdropPath, "/") {
-		if cached, err := s.cacheImageAsWebP(ctx, matched.BackdropPath, fmt.Sprintf("backdrop_%s_%d.webp", item.ID, matched.TMDBID)); err == nil {
-			matched.BackdropPath = "/api/v1/library/images/" + cached
+
+	// If still nothing found online, preserve existing or user-supplied values cleanly
+	if matched.Title == "" {
+		matched.Title = firstNonEmpty(query, item.Title)
+	}
+	if matched.Overview == "" {
+		matched.Overview = item.Overview
+	}
+	if matched.Year == 0 {
+		matched.Year = item.Year
+	}
+	if matched.TMDBID == 0 {
+		matched.TMDBID = firstNonZero(tmdbID, item.TmdbID)
+	}
+	if matched.FSKRating == 0 {
+		matched.FSKRating = item.FskRating
+	}
+
+	// Cache poster & backdrop locally as WebP so Web-UI & Fire TV load instantaneously from SQLite/disk
+	posterPath := item.PosterPath
+	if matched.PosterURL != "" {
+		if cached, err := s.cacheImageAsWebP(ctx, matched.PosterURL, fmt.Sprintf("poster_%s.webp", item.ID)); err == nil {
+			posterPath = "/api/v1/library/images/" + cached
+		} else {
+			s.logger.Warn("poster cache failed", "media_id", item.ID, "url", matched.PosterURL, "err", err)
 		}
+	}
+
+	backdropPath := item.BackdropPath
+	if matched.BackdropURL != "" {
+		if cached, err := s.cacheImageAsWebP(ctx, matched.BackdropURL, fmt.Sprintf("backdrop_%s.webp", item.ID)); err == nil {
+			backdropPath = "/api/v1/library/images/" + cached
+		} else {
+			s.logger.Warn("backdrop cache failed", "media_id", item.ID, "url", matched.BackdropURL, "err", err)
+		}
+	} else if backdropPath == "" && posterPath != "" {
+		// Use cached poster as backdrop fallback so hero banners always have rich artwork
+		backdropPath = posterPath
 	}
 
 	var updated sqlcgen.MediaItem
@@ -118,8 +218,8 @@ func (s *Scraper) RematchItem(ctx context.Context, mediaID string, tmdbID int64,
 			Year:         matched.Year,
 			TmdbID:       matched.TMDBID,
 			FskRating:    matched.FSKRating,
-			PosterPath:   matched.PosterPath,
-			BackdropPath: matched.BackdropPath,
+			PosterPath:   posterPath,
+			BackdropPath: backdropPath,
 			ID:           item.ID,
 		})
 		return uErr
@@ -127,18 +227,38 @@ func (s *Scraper) RematchItem(ctx context.Context, mediaID string, tmdbID int64,
 	return updated, err
 }
 
-// EnrichAsync triggers background TMDB matching when an API key is configured.
+// EnrichItem synchronously enriches a single media item (used by bounded scanner workers).
+func (s *Scraper) EnrichItem(ctx context.Context, mediaID string) error {
+	_, err := s.RematchItem(ctx, mediaID, 0, "")
+	return err
+}
+
+// EnrichAsync triggers enrichment for a single item (bounded by caller).
 func (s *Scraper) EnrichAsync(mediaID string) {
-	if s.apiKey == "" {
-		return
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := s.EnrichItem(ctx, mediaID); err != nil {
+		s.logger.Debug("auto metadata enrichment skipped", "media_id", mediaID, "err", err)
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := s.RematchItem(ctx, mediaID, 0, ""); err != nil {
-			s.logger.Debug("tmdb auto-enrich skipped", "media_id", mediaID, "err", err)
+}
+
+// EnrichMissing enriches all items in SQLite that are currently missing a poster or overview.
+func (s *Scraper) EnrichMissing(ctx context.Context) (enriched int, failed int) {
+	items, err := s.store.ReadQueries().ListItemsMissingMetadata(ctx)
+	if err != nil {
+		return 0, 1
+	}
+	for _, it := range items {
+		if ctx.Err() != nil {
+			break
 		}
-	}()
+		if _, err := s.RematchItem(ctx, it.ID, it.TmdbID, ""); err != nil {
+			failed++
+		} else {
+			enriched++
+		}
+	}
+	return enriched, failed
 }
 
 // ImageCacheDir returns the directory storing cached WebP images.
@@ -146,24 +266,34 @@ func (s *Scraper) ImageCacheDir() string {
 	return s.imageCacheDir
 }
 
-func (s *Scraper) searchFirst(ctx context.Context, mediaType, query string) (MatchResult, error) {
+func (s *Scraper) resolveSearchTitle(ctx context.Context, item sqlcgen.MediaItem) string {
+	if item.Type == "episode" {
+		if item.SeriesID.Valid {
+			if ser, err := s.store.ReadQueries().GetSeriesByID(ctx, item.SeriesID.String); err == nil && ser.Title != "" {
+				return ser.Title
+			}
+		}
+		return strings.TrimSpace(episodeStripRegex.ReplaceAllString(item.Title, ""))
+	}
+	return item.Title
+}
+
+// --- TMDB (Primary when API key is configured) ---
+
+func (s *Scraper) searchTMDB(ctx context.Context, apiKey string, item sqlcgen.MediaItem, query string) (MatchResult, error) {
 	endpoint := "movie"
-	if mediaType == "episode" {
+	if item.Type == "episode" {
 		endpoint = "tv"
 	}
 	u := fmt.Sprintf("%s/search/%s?api_key=%s&language=de-DE&query=%s",
-		tmdbAPIBase, endpoint, url.QueryEscape(s.apiKey), url.QueryEscape(query))
+		tmdbAPIBase, endpoint, url.QueryEscape(apiKey), url.QueryEscape(query))
+	if item.Type == "movie" && item.Year > 0 {
+		u += fmt.Sprintf("&year=%d", item.Year)
+	}
 
 	var payload struct {
 		Results []struct {
-			ID           int64  `json:"id"`
-			Title        string `json:"title"`
-			Name         string `json:"name"`
-			Overview     string `json:"overview"`
-			ReleaseDate  string `json:"release_date"`
-			FirstAirDate string `json:"first_air_date"`
-			PosterPath   string `json:"poster_path"`
-			BackdropPath string `json:"backdrop_path"`
+			ID int64 `json:"id"`
 		} `json:"results"`
 	}
 	if err := s.getJSON(ctx, u, &payload); err != nil {
@@ -172,19 +302,18 @@ func (s *Scraper) searchFirst(ctx context.Context, mediaType, query string) (Mat
 	if len(payload.Results) == 0 {
 		return MatchResult{}, fmt.Errorf("no TMDB match found for %q", query)
 	}
-	r := payload.Results[0]
-	return s.fetchByID(ctx, mediaType, r.ID)
+	return s.fetchTMDBByID(ctx, apiKey, item, payload.Results[0].ID)
 }
 
-func (s *Scraper) fetchByID(ctx context.Context, mediaType string, tmdbID int64) (MatchResult, error) {
+func (s *Scraper) fetchTMDBByID(ctx context.Context, apiKey string, item sqlcgen.MediaItem, tmdbID int64) (MatchResult, error) {
 	endpoint := "movie"
 	appendExtra := "release_dates"
-	if mediaType == "episode" {
+	if item.Type == "episode" {
 		endpoint = "tv"
 		appendExtra = "content_ratings"
 	}
 	u := fmt.Sprintf("%s/%s/%d?api_key=%s&language=de-DE&append_to_response=%s",
-		tmdbAPIBase, endpoint, tmdbID, url.QueryEscape(s.apiKey), appendExtra)
+		tmdbAPIBase, endpoint, tmdbID, url.QueryEscape(apiKey), appendExtra)
 
 	var resp struct {
 		ID           int64  `json:"id"`
@@ -242,31 +371,226 @@ func (s *Scraper) fetchByID(ctx context.Context, mediaType string, tmdbID int64)
 		}
 	}
 
+	title := firstNonEmpty(resp.Title, resp.Name)
+	overview := resp.Overview
+	if item.Type == "episode" && item.SeasonNumber > 0 && item.EpisodeNumber > 0 {
+		title = fmt.Sprintf("%s · S%02dE%02d", title, item.SeasonNumber, item.EpisodeNumber)
+		epURL := fmt.Sprintf("%s/tv/%d/season/%d/episode/%d?api_key=%s&language=de-DE",
+			tmdbAPIBase, tmdbID, item.SeasonNumber, item.EpisodeNumber, url.QueryEscape(apiKey))
+		var ep struct {
+			Name     string `json:"name"`
+			Overview string `json:"overview"`
+		}
+		if err := s.getJSON(ctx, epURL, &ep); err == nil {
+			if ep.Name != "" {
+				title = fmt.Sprintf("%s · S%02dE%02d – %s", firstNonEmpty(resp.Title, resp.Name), item.SeasonNumber, item.EpisodeNumber, ep.Name)
+			}
+			if ep.Overview != "" {
+				overview = ep.Overview
+			}
+		}
+	}
+
+	var posterURL, backdropURL string
+	if resp.PosterPath != "" {
+		posterURL = tmdbPosterBase + resp.PosterPath
+	}
+	if resp.BackdropPath != "" {
+		backdropURL = tmdbBackdropBase + resp.BackdropPath
+	}
+
 	return MatchResult{
-		TMDBID:       resp.ID,
-		Title:        firstNonEmpty(resp.Title, resp.Name),
-		Overview:     resp.Overview,
-		Year:         year,
-		FSKRating:    fsk,
-		PosterPath:   resp.PosterPath,
-		BackdropPath: resp.BackdropPath,
+		TMDBID:      resp.ID,
+		Title:       title,
+		Overview:    overview,
+		Year:        year,
+		FSKRating:   fsk,
+		PosterURL:   posterURL,
+		BackdropURL: backdropURL,
 	}, nil
 }
 
-func (s *Scraper) cacheImageAsWebP(ctx context.Context, tmdbPath, outName string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tmdbImageBase+tmdbPath, nil)
+// --- Zero-Config Automatic Fallbacks (IMDb Poster + Wikipedia DE Summary for Movies, TVMaze for Series) ---
+
+func (s *Scraper) searchIMDbAndWikiDE(ctx context.Context, title string, year int64) (MatchResult, error) {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
+		return MatchResult{}, fmt.Errorf("empty movie title")
+	}
+	first := "a"
+	for _, r := range strings.ToLower(clean) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			first = string(r)
+			break
+		}
+	}
+	u := fmt.Sprintf("https://v3.sg.media-imdb.com/suggestion/%s/%s.json", first, url.PathEscape(strings.ToLower(clean)))
+	var payload struct {
+		D []struct {
+			ID   string `json:"id"`
+			L    string `json:"l"`
+			QID  string `json:"qid"`
+			S    string `json:"s"`
+			Year int64  `json:"y"`
+			I    struct {
+				ImageURL string `json:"imageUrl"`
+			} `json:"i"`
+		} `json:"d"`
+	}
+	if err := s.getJSON(ctx, u, &payload); err != nil {
+		return MatchResult{}, err
+	}
+	if len(payload.D) == 0 {
+		return MatchResult{}, fmt.Errorf("no IMDb match for %q", title)
+	}
+
+	best := payload.D[0]
+	foundBest := false
+	// Prefer exact movie match with matching release year
+	for _, cand := range payload.D {
+		if cand.I.ImageURL == "" {
+			continue
+		}
+		isMovie := cand.QID == "movie" || cand.QID == "tvMovie"
+		if isMovie && year > 0 && cand.Year == year {
+			best = cand
+			foundBest = true
+			break
+		}
+	}
+	if !foundBest {
+		for _, cand := range payload.D {
+			if cand.I.ImageURL != "" && (cand.QID == "movie" || cand.QID == "tvMovie") {
+				best = cand
+				foundBest = true
+				break
+			}
+		}
+	}
+	if !foundBest {
+		for _, cand := range payload.D {
+			if cand.I.ImageURL != "" {
+				best = cand
+				break
+			}
+		}
+	}
+
+	resolvedTitle := firstNonEmpty(best.L, clean)
+	resolvedYear := firstNonZero(best.Year, year)
+
+	// Fetch clean German summary from Wikipedia DE (falls back to cast summary if unavailable)
+	overview := s.fetchWikiDESummary(ctx, resolvedTitle)
+	if overview == "" && best.S != "" {
+		overview = "Mit " + best.S
+	}
+
+	return MatchResult{
+		Title:       resolvedTitle,
+		Overview:    overview,
+		Year:        resolvedYear,
+		FSKRating:   12,
+		PosterURL:   best.I.ImageURL,
+		BackdropURL: best.I.ImageURL,
+	}, nil
+}
+
+func (s *Scraper) fetchWikiDESummary(ctx context.Context, title string) string {
+	for _, candidate := range []string{title + " (Film)", title} {
+		u := fmt.Sprintf("https://de.wikipedia.org/api/rest_v1/page/summary/%s", url.PathEscape(strings.ReplaceAll(candidate, " ", "_")))
+		var resp struct {
+			Type    string `json:"type"`
+			Extract string `json:"extract"`
+		}
+		if err := s.getJSON(ctx, u, &resp); err == nil && resp.Type == "standard" && strings.TrimSpace(resp.Extract) != "" {
+			return strings.TrimSpace(resp.Extract)
+		}
+	}
+	return ""
+}
+
+func (s *Scraper) searchTVMaze(ctx context.Context, seriesTitle string, season, episode int64) (MatchResult, error) {
+	u := fmt.Sprintf("https://api.tvmaze.com/singlesearch/shows?q=%s", url.QueryEscape(seriesTitle))
+	var show struct {
+		ID        int64  `json:"id"`
+		Name      string `json:"name"`
+		Summary   string `json:"summary"`
+		Premiered string `json:"premiered"`
+		Image     struct {
+			Medium   string `json:"medium"`
+			Original string `json:"original"`
+		} `json:"image"`
+	}
+	if err := s.getJSON(ctx, u, &show); err != nil {
+		return MatchResult{}, err
+	}
+	if show.ID == 0 {
+		return MatchResult{}, fmt.Errorf("no TVMaze show match for %q", seriesTitle)
+	}
+
+	year := int64(0)
+	if len(show.Premiered) >= 4 {
+		if y, err := strconv.ParseInt(show.Premiered[:4], 10, 64); err == nil {
+			year = y
+		}
+	}
+
+	title := show.Name
+	overview := stripHTML(show.Summary)
+	posterURL := firstNonEmpty(show.Image.Original, show.Image.Medium)
+	backdropURL := posterURL
+
+	if season > 0 && episode > 0 {
+		title = fmt.Sprintf("%s · S%02dE%02d", show.Name, season, episode)
+		epURL := fmt.Sprintf("https://api.tvmaze.com/shows/%d/episodebynumber?season=%d&number=%d", show.ID, season, episode)
+		var ep struct {
+			Name    string `json:"name"`
+			Summary string `json:"summary"`
+			Image   struct {
+				Original string `json:"original"`
+			} `json:"image"`
+		}
+		if err := s.getJSON(ctx, epURL, &ep); err == nil {
+			if ep.Name != "" {
+				title = fmt.Sprintf("%s · S%02dE%02d – %s", show.Name, season, episode, ep.Name)
+			}
+			if cleaned := stripHTML(ep.Summary); cleaned != "" {
+				overview = cleaned
+			}
+			if ep.Image.Original != "" {
+				backdropURL = ep.Image.Original
+			}
+		}
+	}
+
+	return MatchResult{
+		Title:       title,
+		Overview:    overview,
+		Year:        year,
+		FSKRating:   12,
+		PosterURL:   posterURL,
+		BackdropURL: backdropURL,
+	}, nil
+}
+
+func (s *Scraper) cacheImageAsWebP(ctx context.Context, imageURL, outName string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("User-Agent", "KalendaMediaServer/1.0")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("tmdb image status %d", resp.StatusCode)
+		return "", fmt.Errorf("image download status %d", resp.StatusCode)
 	}
 
+	if err := os.MkdirAll(s.imageCacheDir, 0o755); err != nil {
+		return "", err
+	}
 	tmpRaw := filepath.Join(s.imageCacheDir, outName+".orig")
 	f, err := os.Create(tmpRaw)
 	if err != nil {
@@ -281,9 +605,8 @@ func (s *Scraper) cacheImageAsWebP(ctx context.Context, tmdbPath, outName string
 	defer os.Remove(tmpRaw)
 
 	destPath := filepath.Join(s.imageCacheDir, outName)
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", tmpRaw, "-c:v", "libwebp", "-quality", "82", destPath)
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", tmpRaw, "-c:v", "libwebp", "-quality", "84", destPath)
 	if err := cmd.Run(); err != nil {
-		// Fallback to keeping original bytes if libwebp encoder is absent.
 		fallbackName := strings.TrimSuffix(outName, ".webp") + ".jpg"
 		fallbackPath := filepath.Join(s.imageCacheDir, fallbackName)
 		if renameErr := os.Rename(tmpRaw, fallbackPath); renameErr != nil {
@@ -299,24 +622,35 @@ func (s *Scraper) getJSON(ctx context.Context, u string, dst any) error {
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "KalendaMediaServer/1.0")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("tmdb request failed: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("metadata request failed: HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(dst)
 }
 
+func stripHTML(in string) string {
+	return strings.TrimSpace(htmlTagPattern.ReplaceAllString(in, ""))
+}
+
 func parseFSK(raw string) int64 {
-	clean := strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(raw), "FSK"))
-	clean = strings.TrimSpace(strings.TrimPrefix(clean, "-"))
-	if clean == "" {
+	upper := strings.ToUpper(strings.TrimSpace(raw))
+	if upper == "" {
 		return -1
 	}
-	v, err := strconv.ParseInt(clean, 10, 64)
+	for _, prefix := range []string{"FSK", "AB", "DE:", "-"} {
+		upper = strings.TrimSpace(strings.TrimPrefix(upper, prefix))
+	}
+	fields := strings.Fields(upper)
+	if len(fields) == 0 {
+		return -1
+	}
+	v, err := strconv.ParseInt(fields[0], 10, 64)
 	if err != nil {
 		return -1
 	}
@@ -330,4 +664,13 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func firstNonZero(values ...int64) int64 {
+	for _, v := range values {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
 }

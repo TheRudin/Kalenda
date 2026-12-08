@@ -1,11 +1,5 @@
 <script lang="ts">
-	import {
-		formatDuration,
-		primaryAudioStream,
-		primaryVideoStream,
-		resolutionBadge,
-		type MediaItem
-	} from '$lib/api/client';
+	import { formatDuration, type MediaItem } from '$lib/api/client';
 
 	interface Props {
 		item: MediaItem;
@@ -13,9 +7,6 @@
 
 	let { item }: Props = $props();
 
-	let video = $derived(primaryVideoStream(item));
-	let audio = $derived(primaryAudioStream(item));
-	let res = $derived(resolutionBadge(item.height));
 	let progressPct = $derived(
 		item.duration_ms > 0 && item.position_ms > 0
 			? Math.min(100, Math.round((item.position_ms / item.duration_ms) * 100))
@@ -49,28 +40,16 @@
 				<circle cx="74" cy="53" r="3.6" fill="#F5D0FE" />
 			</svg>
 			<span class="text-xs font-semibold uppercase tracking-[0.2em] text-purple-300/65">
-				{item.type === 'episode' ? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')}` : 'Kalenda Cinema'}
+				{item.type === 'episode'
+					? `S${String(item.season_number).padStart(2, '0')}E${String(item.episode_number).padStart(2, '0')}`
+					: 'Kalenda'}
 			</span>
 		</div>
 	{/if}
 
-	<!-- Technical HDR/4K Badges Overlay -->
-	<div class="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 pointer-events-none">
-		{#if res}
-			<span class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wider bg-black/75 text-white border border-white/15 backdrop-blur-md">
-				{res}
-			</span>
-		{/if}
-		{#if video && video.hdr_format && video.hdr_format !== 'SDR'}
-			<span class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wider bg-purple-600/85 text-white border border-purple-300/35 backdrop-blur-md">
-				{video.hdr_format.replace('_', ' ')}
-			</span>
-		{/if}
-	</div>
-
 	{#if item.fsk_rating > 0}
 		<span
-			class="absolute top-2.5 right-2.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-black/70 text-purple-200 border border-purple-400/25 pointer-events-none"
+			class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-black/70 text-purple-100 border border-white/15 backdrop-blur-md pointer-events-none"
 		>
 			FSK {item.fsk_rating}
 		</span>
@@ -94,10 +73,6 @@
 				<span>·</span>
 			{/if}
 			<span>{formatDuration(item.duration_ms)}</span>
-			{#if audio?.codec}
-				<span>·</span>
-				<span class="uppercase">{audio.codec}</span>
-			{/if}
 		</p>
 	</header>
 </article>

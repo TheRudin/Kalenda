@@ -52,12 +52,12 @@ fun TvLoginScreen(
         serverOnline = false
         val probe = KalendaApiClient(urlToTest)
         try {
-            val health = probe.checkHealth()
+            probe.checkHealth()
             serverOnline = true
-            serverStatus = "Kalenda v${health.version.ifBlank { "1.0" }} online · ${health.hwAccel.uppercase()}"
+            serverStatus = "Kalenda-Server ist bereit"
         } catch (e: Exception) {
             serverOnline = false
-            serverStatus = "Nicht erreichbar (${e.message?.take(60) ?: "Verbindung fehlgeschlagen"})"
+            serverStatus = "Server nicht erreichbar (${e.message?.take(55) ?: "Verbindung prüfen"})"
         } finally {
             probe.close()
         }
@@ -103,21 +103,15 @@ fun TvLoginScreen(
                 KalendaBrandHeader(
                     iconSize = 72.dp,
                     showWordmark = true,
-                    subtitle = "4K HDR Direct-Play Media Server"
+                    subtitle = "Dein Heimkino"
                 )
 
                 Text(
-                    text = "Dein privates 4K-Heimkino.\nZero-Copy Direct Play auf Fire TV & Android TV.",
+                    text = "Deine Filme und Serien.\nSchnell, klar und einfach auf dem großen Bildschirm.",
                     color = KalendaColors.TextSecondary,
                     fontSize = 17.sp,
                     lineHeight = 25.sp
                 )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TechBadge("4K HEVC 10-BIT", KalendaColors.Purple, filled = true)
-                    TechBadge("HDR10 / DV", KalendaColors.Indigo)
-                    TechBadge("ATMOS / DTS:X", KalendaColors.Emerald)
-                }
 
                 // Live Server Health Pill
                 Row(

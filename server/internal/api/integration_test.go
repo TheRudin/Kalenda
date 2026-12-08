@@ -76,7 +76,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 
 	authSvc := auth.NewService(cfg.JWTSecret)
 	scraper := metadata.NewScraper("", cfg.ImageCacheDir, store, logger)
-	scan := scanner.New(store, scraper, cfg.MediaDirs, cfg.ImageCacheDir, 2, false, logger)
+	scan := scanner.New(store, nil, cfg.MediaDirs, cfg.ImageCacheDir, 2, false, logger)
 	trans := transcode.NewManager(shmDir, transcode.HWAccelSoftware, "", 30*time.Second, logger)
 	t.Cleanup(func() { trans.Close() })
 

@@ -53,13 +53,17 @@ func main() {
 	}
 	debug.FreeOSMemory()
 
-	// Background initial media scan + fsnotify live watcher
+	// Background initial media scan + automatic metadata/cover enrichment + fsnotify live watcher
 	go func() {
 		stats, err := scan.ScanAll(ctx)
 		if err != nil {
 			logger.Warn("initial scan error", "err", err)
 		} else {
 			logger.Info("initial media scan complete", "scanned", stats.Scanned, "skipped", stats.Skipped, "subtitles", stats.Subtitles)
+		}
+		enriched, failed := scraper.EnrichMissing(ctx)
+		if enriched > 0 || failed > 0 {
+			logger.Info("automatic metadata & cover enrichment complete", "enriched", enriched, "failed", failed)
 		}
 		if err := scan.Watch(ctx); err != nil && ctx.Err() == nil {
 			logger.Warn("filesystem watcher exited", "err", err)

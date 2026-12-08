@@ -22,6 +22,9 @@
 
 	let scanStatus = $state('');
 	let backupStatus = $state('');
+	let enrichStatus = $state('');
+	let tmdbConfigured = $state(false);
+	let tmdbKeyInput = $state('');
 	let hookName = $state('');
 	let hookUrl = $state('');
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -95,6 +98,43 @@
 		await loadWebhooks();
 	}
 
+	async function loadSettings() {
+		const { data } = await apiClient.GET('/api/v1/admin/settings', {
+			params: { header: authHeaders(session.accessToken) }
+		});
+		if (data) tmdbConfigured = data.tmdb_configured;
+	}
+
+	async function saveTMDBKey(e: SubmitEvent) {
+		e.preventDefault();
+		enrichStatus = 'Speichere TMDB API-Key & lade Cover…';
+		const { data, error } = await apiClient.PUT('/api/v1/admin/settings', {
+			params: { header: authHeaders(session.accessToken) },
+			body: { tmdb_api_key: tmdbKeyInput.trim() }
+		});
+		if (error || !data) {
+			enrichStatus = 'Speichern fehlgeschlagen.';
+			return;
+		}
+		tmdbConfigured = data.tmdb_configured;
+		tmdbKeyInput = '';
+		enrichStatus = tmdbConfigured
+			? 'TMDB API-Key in der Datenbank gespeichert – Cover & Metadaten werden aktualisiert.'
+			: 'TMDB API-Key entfernt – automatischer Standard-Scraper aktiv.';
+	}
+
+	async function triggerEnrich() {
+		enrichStatus = 'Lade fehlende Cover & Beschreibungen in die Datenbank…';
+		const { data, error } = await apiClient.POST('/api/v1/library/enrich', {
+			params: { header: authHeaders(session.accessToken) }
+		});
+		if (error || !data) {
+			enrichStatus = 'Metadaten-Abruf fehlgeschlagen.';
+			return;
+		}
+		enrichStatus = `Metadaten aktualisiert: ${data.enriched} angereichert, ${data.failed} fehlgeschlagen.`;
+	}
+
 	async function deleteWebhook(id: string) {
 		await apiClient.DELETE('/api/v1/admin/webhooks/{id}', {
 			params: { path: { id }, header: authHeaders(session.accessToken) }
@@ -108,7 +148,7 @@
 			goto('/');
 			return;
 		}
-		await Promise.all([loadSessions(), loadWebhooks()]);
+		await Promise.all([loadSessions(), loadWebhooks(), loadSettings()]);
 		pollTimer = setInterval(loadSessions, 4000);
 	});
 
@@ -226,6 +266,45 @@
 					</tbody>
 				</table>
 			</div>
+		{/if}
+	</section>
+
+	<!-- TMDB & Automatic Cover Enrichment -->
+	<section class="kalenda-glass rounded-3xl p-6 space-y-4">
+		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+			<div>
+				<h2 class="text-lg font-bold text-white">Cover &amp; Metadaten (TMDB)</h2>
+				<p class="text-xs text-purple-200/70 mt-0.5">
+					{#if tmdbConfigured}
+						<span class="text-emerald-300 font-semibold">TMDB API-Key aktiv</span> — alle Film- &amp; Serien-Cover sowie deutsche Beschreibungen werden automatisch in SQLite und im lokalen WebP-Cache gespeichert.
+					{:else}
+						Automatische Cover-Erkennung ist aktiv. Hinterlege optional deinen kostenlosen TMDB API-Key für noch bessere deutsche Infos &amp; Backdrops.
+					{/if}
+				</p>
+			</div>
+			<button
+				type="button"
+				onclick={triggerEnrich}
+				class="px-4 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/15 border border-purple-400/25 text-white shrink-0"
+			>
+				Alle Cover jetzt laden
+			</button>
+		</div>
+
+		<form onsubmit={saveTMDBKey} class="flex flex-col sm:flex-row gap-3">
+			<input
+				type="password"
+				bind:value={tmdbKeyInput}
+				placeholder={tmdbConfigured ? 'Neuen TMDB API-Key eingeben (überschreibt gespeicherten Key)…' : 'TMDB API-Key (v3) eingeben…'}
+				class="flex-1 rounded-xl bg-black/40 border border-purple-500/30 px-3.5 py-2 text-sm text-white"
+			/>
+			<button type="submit" class="kalenda-btn-primary px-5 py-2 rounded-xl text-xs font-bold">
+				TMDB-Key speichern
+			</button>
+		</form>
+
+		{#if enrichStatus}
+			<p class="text-xs text-purple-200">{enrichStatus}</p>
 		{/if}
 	</section>
 

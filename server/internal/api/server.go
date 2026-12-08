@@ -468,6 +468,26 @@ type WebhookSingleResponse struct {
 	Body WebhookDTO
 }
 
+type AdminSettingsResponse struct {
+	Body struct {
+		TMDBConfigured bool `json:"tmdb_configured"`
+	}
+}
+
+type UpdateAdminSettingsInput struct {
+	AuthHeader
+	Body struct {
+		TMDBAPIKey string `json:"tmdb_api_key"`
+	}
+}
+
+type EnrichResponse struct {
+	Body struct {
+		Enriched int `json:"enriched"`
+		Failed   int `json:"failed"`
+	}
+}
+
 func (s *Server) registerOpenAPIRoutes() {
 	// Health
 	huma.Register(s.API, huma.Operation{
@@ -824,7 +844,33 @@ func (s *Server) registerOpenAPIRoutes() {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("scan library", err)
 		}
+		if s.scraper != nil {
+			go s.scraper.EnrichMissing(context.Background())
+		}
 		return &ScanResponse{Body: stats}, nil
+	})
+
+	// Library: Enrich all missing covers & metadata
+	huma.Register(s.API, huma.Operation{
+		OperationID: "enrichLibraryMetadata",
+		Method:      http.MethodPost,
+		Path:        "/api/v1/library/enrich",
+		Summary:     "Automatically download missing covers and metadata (TMDB + automatic fallback)",
+		Tags:        []string{"Library"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *AuthHeader) (*EnrichResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		if claims.Role != "admin" {
+			return nil, huma.Error403Forbidden("admin role required")
+		}
+		enriched, failed := s.scraper.EnrichMissing(ctx)
+		resp := &EnrichResponse{}
+		resp.Body.Enriched = enriched
+		resp.Body.Failed = failed
+		return resp, nil
 	})
 
 	// Library: Manual TMDB Rematch
@@ -1214,6 +1260,51 @@ func (s *Server) registerOpenAPIRoutes() {
 		})
 		resp := &StatusResponse{}
 		resp.Body.Status = "deleted"
+		return resp, nil
+	})
+
+	// Admin: Metadata & TMDB Settings
+	huma.Register(s.API, huma.Operation{
+		OperationID: "getAdminSettings",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/admin/settings",
+		Summary:     "Get server metadata settings (Admin)",
+		Tags:        []string{"Admin"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *AuthHeader) (*AdminSettingsResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		if claims.Role != "admin" {
+			return nil, huma.Error403Forbidden("admin role required")
+		}
+		resp := &AdminSettingsResponse{}
+		resp.Body.TMDBConfigured = s.scraper != nil && s.scraper.HasAPIKey()
+		return resp, nil
+	})
+
+	huma.Register(s.API, huma.Operation{
+		OperationID: "updateAdminSettings",
+		Method:      http.MethodPut,
+		Path:        "/api/v1/admin/settings",
+		Summary:     "Save TMDB API key in database and refresh missing covers (Admin)",
+		Tags:        []string{"Admin"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+	}, func(ctx context.Context, input *UpdateAdminSettingsInput) (*AdminSettingsResponse, error) {
+		claims, err := s.authenticateContext(ctx, input.Authorization)
+		if err != nil {
+			return nil, err
+		}
+		if claims.Role != "admin" {
+			return nil, huma.Error403Forbidden("admin role required")
+		}
+		if err := s.scraper.SetAPIKey(ctx, input.Body.TMDBAPIKey); err != nil {
+			return nil, huma.Error500InternalServerError("save settings", err)
+		}
+		go s.scraper.EnrichMissing(context.Background())
+		resp := &AdminSettingsResponse{}
+		resp.Body.TMDBConfigured = s.scraper.HasAPIKey()
 		return resp, nil
 	})
 }

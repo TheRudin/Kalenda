@@ -178,3 +178,22 @@ SELECT * FROM webhooks WHERE enabled = 1;
 
 -- name: DeleteWebhook :exec
 DELETE FROM webhooks WHERE id = ?;
+
+-- name: GetSetting :one
+SELECT value FROM app_settings WHERE key = ? LIMIT 1;
+
+-- name: UpsertSetting :exec
+INSERT INTO app_settings (key, value, updated_at)
+VALUES (?, ?, CURRENT_TIMESTAMP)
+ON CONFLICT(key) DO UPDATE SET
+    value = excluded.value,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- name: ListItemsMissingMetadata :many
+SELECT * FROM media_items
+WHERE poster_path = '' OR overview = ''
+ORDER BY added_at DESC;
+
+-- name: GetSeriesByID :one
+SELECT * FROM series WHERE id = ? LIMIT 1;
+

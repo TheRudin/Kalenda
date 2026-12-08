@@ -5,7 +5,6 @@
 	import {
 		apiClient,
 		authHeaders,
-		formatBitrate,
 		type DecisionResult,
 		type MediaItem
 	} from '$lib/api/client';
@@ -23,7 +22,6 @@
 
 	let videoEl: HTMLVideoElement | undefined = $state();
 	let hls: Hls | null = null;
-	let showStats = $state(false);
 	let subtitleDelayMs = $state(0);
 	let currentTimeSec = $state(0);
 	let durationSec = $state(0);
@@ -198,96 +196,35 @@
 			>
 				← Zurück
 			</a>
-			<div>
-				<h1 class="text-sm sm:text-base font-bold text-white leading-tight">{item.title}</h1>
-				<p class="text-[11px] text-purple-200/80 flex items-center gap-2">
-					<span
-						class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider {decision.mode === 'DIRECT_PLAY' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-purple-500/25 text-purple-200 border border-purple-400/35'}"
-					>
-						{decision.mode.replaceAll('_', ' ')}
-					</span>
-					{#if decision.tone_map_hdr_to_sdr}
-						<span class="text-amber-300">Vulkan HDR→SDR Tone Mapping</span>
-					{/if}
-				</p>
-			</div>
+			<h1 class="text-sm sm:text-base font-bold text-white leading-tight">{item.title}</h1>
 		</div>
 
 		<div class="flex items-center gap-2 pointer-events-auto">
 			<!-- Subtitle Delay Control (± ms) -->
-			<div class="flex items-center gap-1 bg-black/65 border border-white/15 rounded-xl px-2 py-1.5 backdrop-blur-md text-xs">
-				<span class="hidden md:inline text-purple-200/70 mr-1">Sub Delay:</span>
-				<button
-					type="button"
-					onclick={() => adjustSubDelay(-100)}
-					class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-purple-500/40 text-white"
-				>
-					-100ms
-				</button>
-				<span class="font-mono text-purple-200 min-w-[4.2rem] text-center">
-					{subtitleDelayMs >= 0 ? `+${subtitleDelayMs}` : subtitleDelayMs}ms
-				</span>
-				<button
-					type="button"
-					onclick={() => adjustSubDelay(100)}
-					class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-purple-500/40 text-white"
-				>
-					+100ms
-				</button>
-			</div>
-
-			<button
-				type="button"
-				onclick={() => (showStats = !showStats)}
-				class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors backdrop-blur-md {showStats ? 'bg-purple-600/80 border-purple-300/50 text-white' : 'bg-black/65 border-white/15 text-purple-100 hover:bg-white/15'}"
-			>
-				Stats for Nerds
-			</button>
+			{#if subtitleUrl}
+				<div class="flex items-center gap-1 bg-black/65 border border-white/15 rounded-xl px-2 py-1.5 backdrop-blur-md text-xs">
+					<span class="hidden md:inline text-purple-200/70 mr-1">Untertitel:</span>
+					<button
+						type="button"
+						onclick={() => adjustSubDelay(-100)}
+						class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-purple-500/40 text-white"
+					>
+						-100ms
+					</button>
+					<span class="font-mono text-purple-200 min-w-[3.8rem] text-center">
+						{subtitleDelayMs >= 0 ? `+${subtitleDelayMs}` : subtitleDelayMs}ms
+					</span>
+					<button
+						type="button"
+						onclick={() => adjustSubDelay(100)}
+						class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-purple-500/40 text-white"
+					>
+						+100ms
+					</button>
+				</div>
+			{/if}
 		</div>
 	</div>
-
-	<!-- Stats for Nerds Telemetry Overlay -->
-	{#if showStats}
-		<aside
-			class="absolute top-20 right-4 w-80 rounded-2xl bg-black/82 border border-purple-500/40 p-4 text-xs font-mono text-purple-100 backdrop-blur-xl shadow-2xl space-y-1.5"
-		>
-			<div class="flex justify-between items-center pb-1.5 mb-1.5 border-b border-white/10">
-				<span class="font-bold text-purple-300 uppercase tracking-wider">Kalenda Telemetry</span>
-				<span class="text-[10px] text-purple-300/70">Stage {decision.stage}/4</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Mode:</span>
-				<span class="font-semibold text-white">{decision.mode}</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Video:</span>
-				<span>{decision.video_copy ? 'COPY (Zero-Encode)' : decision.target_video_codec.toUpperCase()}</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Audio:</span>
-				<span>{decision.audio_copy ? 'COPY (Passthrough)' : decision.target_audio_codec.toUpperCase()}</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Tone Map:</span>
-				<span>{decision.tone_map_hdr_to_sdr ? 'HDR → SDR (libplacebo)' : 'Native / Off'}</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Bitrate:</span>
-				<span>{formatBitrate(decision.target_bitrate_bps || item.bitrate_bps)}</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Resolution:</span>
-				<span>{item.width}×{item.height} ({item.container.toUpperCase()})</span>
-			</div>
-			<div class="flex justify-between">
-				<span class="text-purple-300/65">Time:</span>
-				<span>{Math.floor(currentTimeSec)}s / {Math.floor(durationSec || item.duration_ms / 1000)}s</span>
-			</div>
-			<p class="pt-1.5 text-[10px] text-purple-300/75 leading-relaxed border-t border-white/10">
-				{decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
-			</p>
-		</aside>
-	{/if}
 
 	<!-- Skip Intro Floating Pill (MKV Chapters) -->
 	{#if isInIntro}

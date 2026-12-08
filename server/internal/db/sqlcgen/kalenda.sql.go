@@ -387,6 +387,28 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (
 	return i, err
 }
 
+const getSeriesByID = `-- name: GetSeriesByID :one
+SELECT id, title, overview, tmdb_id, year, fsk_rating, poster_path, backdrop_path, collection_name, added_at FROM series WHERE id = ? LIMIT 1
+`
+
+func (q *Queries) GetSeriesByID(ctx context.Context, id string) (Series, error) {
+	row := q.db.QueryRowContext(ctx, getSeriesByID, id)
+	var i Series
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Overview,
+		&i.TmdbID,
+		&i.Year,
+		&i.FskRating,
+		&i.PosterPath,
+		&i.BackdropPath,
+		&i.CollectionName,
+		&i.AddedAt,
+	)
+	return i, err
+}
+
 const getSeriesByTitle = `-- name: GetSeriesByTitle :one
 SELECT id, title, overview, tmdb_id, year, fsk_rating, poster_path, backdrop_path, collection_name, added_at FROM series WHERE lower(title) = lower(?) LIMIT 1
 `
@@ -407,6 +429,17 @@ func (q *Queries) GetSeriesByTitle(ctx context.Context, lower string) (Series, e
 		&i.AddedAt,
 	)
 	return i, err
+}
+
+const getSetting = `-- name: GetSetting :one
+SELECT value FROM app_settings WHERE key = ? LIMIT 1
+`
+
+func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSetting, key)
+	var value string
+	err := row.Scan(&value)
+	return value, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
@@ -631,6 +664,61 @@ func (q *Queries) ListEnabledWebhooks(ctx context.Context) ([]Webhook, error) {
 			&i.Events,
 			&i.Enabled,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listItemsMissingMetadata = `-- name: ListItemsMissingMetadata :many
+SELECT id, type, title, overview, year, series_id, season_number, episode_number, file_path, file_size, file_mtime, duration_ms, bitrate_bps, width, height, container, tmdb_id, fsk_rating, poster_path, backdrop_path, trickplay_path, intro_start_ms, intro_end_ms, credits_start_ms, added_at FROM media_items
+WHERE poster_path = '' OR overview = ''
+ORDER BY added_at DESC
+`
+
+func (q *Queries) ListItemsMissingMetadata(ctx context.Context) ([]MediaItem, error) {
+	rows, err := q.db.QueryContext(ctx, listItemsMissingMetadata)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MediaItem{}
+	for rows.Next() {
+		var i MediaItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.Title,
+			&i.Overview,
+			&i.Year,
+			&i.SeriesID,
+			&i.SeasonNumber,
+			&i.EpisodeNumber,
+			&i.FilePath,
+			&i.FileSize,
+			&i.FileMtime,
+			&i.DurationMs,
+			&i.BitrateBps,
+			&i.Width,
+			&i.Height,
+			&i.Container,
+			&i.TmdbID,
+			&i.FskRating,
+			&i.PosterPath,
+			&i.BackdropPath,
+			&i.TrickplayPath,
+			&i.IntroStartMs,
+			&i.IntroEndMs,
+			&i.CreditsStartMs,
+			&i.AddedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1188,4 +1276,22 @@ func (q *Queries) UpsertSeries(ctx context.Context, arg UpsertSeriesParams) (Ser
 		&i.AddedAt,
 	)
 	return i, err
+}
+
+const upsertSetting = `-- name: UpsertSetting :exec
+INSERT INTO app_settings (key, value, updated_at)
+VALUES (?, ?, CURRENT_TIMESTAMP)
+ON CONFLICT(key) DO UPDATE SET
+    value = excluded.value,
+    updated_at = CURRENT_TIMESTAMP
+`
+
+type UpsertSettingParams struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func (q *Queries) UpsertSetting(ctx context.Context, arg UpsertSettingParams) error {
+	_, err := q.db.ExecContext(ctx, upsertSetting, arg.Key, arg.Value)
+	return err
 }

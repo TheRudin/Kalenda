@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+type AppSetting struct {
+	Key       string    `json:"key"`
+	Value     string    `json:"value"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type MediaItem struct {
 	ID             string         `json:"id"`
 	Type           string         `json:"type"`

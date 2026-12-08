@@ -55,6 +55,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get server metadata settings (Admin) */
+        get: operations["getAdminSettings"];
+        /** Save TMDB API key in database and refresh missing covers (Admin) */
+        put: operations["updateAdminSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/webhooks": {
         parameters: {
             query?: never;
@@ -169,6 +187,23 @@ export interface paths {
         get: operations["listContinueWatching"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Automatically download missing covers and metadata (TMDB + automatic fallback) */
+        post: operations["enrichLibraryMetadata"];
         delete?: never;
         options?: never;
         head?: never;
@@ -337,6 +372,15 @@ export interface components {
             /** Format: int64 */
             shm_used_bytes: number;
         };
+        AdminSettingsResponseBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/AdminSettingsResponseBody.json
+             */
+            readonly $schema?: string;
+            tmdb_configured: boolean;
+        };
         AuthResponseBody: {
             /**
              * Format: uri
@@ -407,6 +451,18 @@ export interface components {
             name: string;
             secret: string;
             url: string;
+        };
+        EnrichResponseBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/EnrichResponseBody.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            enriched: number;
+            /** Format: int64 */
+            failed: number;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -755,6 +811,15 @@ export interface components {
             stream_index: number;
             stream_type: string;
         };
+        UpdateAdminSettingsInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/UpdateAdminSettingsInputBody.json
+             */
+            readonly $schema?: string;
+            tmdb_api_key: string;
+        };
         UpdateProfileInputBody: {
             /**
              * Format: uri
@@ -885,6 +950,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    updateAdminSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAdminSettingsInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsResponseBody"];
                 };
             };
             /** @description Error */
@@ -1149,6 +1282,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListItemsResponseBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    enrichLibraryMetadata: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer JWT access token */
+                Authorization?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichResponseBody"];
                 };
             };
             /** @description Error */

@@ -1,14 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import {
-		apiClient,
-		authHeaders,
-		formatDuration,
-		primaryVideoStream,
-		resolutionBadge,
-		type MediaItem
-	} from '$lib/api/client';
+	import { apiClient, authHeaders, formatDuration, type MediaItem } from '$lib/api/client';
 	import { session } from '$lib/stores/session.svelte';
 	import KalendaLogo from '$lib/components/KalendaLogo.svelte';
 	import MediaCard from '$lib/components/MediaCard.svelte';
@@ -20,7 +13,6 @@
 	let loading = $state(true);
 
 	let hero = $derived(continueWatching[0] ?? items[0] ?? null);
-	let heroVideo = $derived(hero ? primaryVideoStream(hero) : undefined);
 
 	async function loadLibrary(includeContinueWatching = false) {
 		if (!session.isAuthenticated) return;
@@ -71,7 +63,7 @@
 	function onSearchInput() {
 		if (searchTimeout) clearTimeout(searchTimeout);
 		searchTimeout = setTimeout(() => {
-			loadLibrary();
+			loadLibrary(false);
 		}, 180);
 	}
 </script>
@@ -80,61 +72,59 @@
 	<!-- Cinematic Hero Spotlight -->
 	{#if hero}
 		<section
-			class="relative overflow-hidden rounded-3xl border border-purple-500/25 bg-gradient-to-br from-[#231144] via-[#120b24] to-[#080510] p-6 sm:p-10 shadow-2xl"
+			class="relative overflow-hidden rounded-3xl border border-purple-500/20 bg-gradient-to-br from-[#231144] via-[#120b24] to-[#080510] p-6 sm:p-10 min-h-[20rem] flex items-end shadow-2xl"
 		>
-			{#if hero.backdrop_path}
+			{#if hero.backdrop_path || hero.poster_path}
 				<img
-					src={hero.backdrop_path}
+					src={hero.backdrop_path || hero.poster_path}
 					alt=""
-					class="absolute inset-0 w-full h-full object-cover opacity-30 mix-blend-luminosity pointer-events-none"
+					class="absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none"
 				/>
 			{/if}
 			<div
-				class="absolute inset-0 bg-gradient-to-r from-[#090612] via-[#090612]/80 to-transparent pointer-events-none"
+				class="absolute inset-0 bg-gradient-to-r from-[#080510] via-[#080510]/85 to-transparent pointer-events-none"
+			></div>
+			<div
+				class="absolute inset-0 bg-gradient-to-t from-[#080510] via-transparent to-transparent pointer-events-none"
 			></div>
 
 			<div class="relative z-10 max-w-2xl space-y-4">
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-widest bg-purple-500/25 text-purple-200 border border-purple-400/35">
-						Direct-Play Ready
-					</span>
-					{#if resolutionBadge(hero.height)}
-						<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10 text-white">
-							{resolutionBadge(hero.height)}
-						</span>
-					{/if}
-					{#if heroVideo?.hdr_format && heroVideo.hdr_format !== 'SDR'}
-						<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-fuchsia-600/30 text-fuchsia-200 border border-fuchsia-400/30">
-							{heroVideo.hdr_format.replace('_', ' ')}
-						</span>
-					{/if}
+				<div class="flex flex-wrap items-center gap-2.5 text-xs font-semibold text-purple-200/85">
 					{#if hero.year > 0}
-						<span class="text-xs text-purple-200/75 font-medium">{hero.year}</span>
+						<span>{hero.year}</span>
+						<span>·</span>
 					{/if}
-					<span class="text-xs text-purple-200/75 font-medium">{formatDuration(hero.duration_ms)}</span>
+					<span>{formatDuration(hero.duration_ms)}</span>
+					{#if hero.fsk_rating > 0}
+						<span>·</span>
+						<span class="px-2 py-0.5 rounded-md bg-white/10 text-white border border-white/15">
+							FSK {hero.fsk_rating}
+						</span>
+					{/if}
 				</div>
 
 				<h1 class="text-3xl sm:text-5xl font-black tracking-tight text-white">
 					{hero.title}
 				</h1>
 
-				<p class="text-sm sm:text-base text-purple-100/75 leading-relaxed line-clamp-3">
-					{hero.overview ||
-						`${resolutionBadge(hero.height) || 'HD'} ${heroVideo?.codec?.toUpperCase() || ''} ${heroVideo?.hdr_format && heroVideo.hdr_format !== 'SDR' ? heroVideo.hdr_format : ''} · Bereit für Direct Play im Heimnetz oder adaptives HLS-Streaming.`.trim()}
-				</p>
+				{#if hero.overview}
+					<p class="text-sm sm:text-base text-purple-100/80 leading-relaxed line-clamp-3">
+						{hero.overview}
+					</p>
+				{/if}
 
 				<div class="flex flex-wrap items-center gap-3 pt-2">
 					<a
 						href={`/watch/${hero.id}`}
 						class="kalenda-btn-primary inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-bold"
 					>
-						▶ {hero.position_ms > 0 ? 'Weiterschauen' : 'Jetzt abspielen'}
+						▶ {hero.position_ms > 5000 && !hero.is_watched ? 'Weiterschauen' : 'Jetzt abspielen'}
 					</a>
 					<a
 						href={`/item/${hero.id}`}
 						class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold bg-white/10 hover:bg-white/15 border border-white/15 text-white transition-colors"
 					>
-						Details & Spuren
+						Mehr Infos
 					</a>
 				</div>
 			</div>
@@ -144,12 +134,10 @@
 	<!-- Continue Watching Rail -->
 	{#if continueWatching.length > 0}
 		<section class="space-y-4">
-			<div class="flex items-center justify-between">
-				<h2 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-					<span class="w-2 h-2 rounded-full bg-purple-400"></span>
-					Weiterschauen
-				</h2>
-			</div>
+			<h2 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+				<span class="w-2 h-2 rounded-full bg-purple-400"></span>
+				Weiterschauen
+			</h2>
 			<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
 				{#each continueWatching as item (item.id)}
 					<MediaCard {item} />
@@ -163,7 +151,7 @@
 		<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
 			<div class="flex items-center gap-2">
 				{#each [
-					{ id: '', label: 'Alle Medien' },
+					{ id: '', label: 'Alle' },
 					{ id: 'movie', label: 'Filme' },
 					{ id: 'episode', label: 'Serien' }
 				] as tab}
@@ -171,7 +159,7 @@
 						type="button"
 						onclick={() => {
 							typeFilter = tab.id as '' | 'movie' | 'episode';
-							loadLibrary();
+							loadLibrary(false);
 						}}
 						class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {typeFilter === tab.id ? 'bg-purple-600 text-white shadow-[0_0_20px_rgba(147,51,234,0.45)]' : 'bg-white/5 text-purple-200/75 hover:bg-white/10 hover:text-white border border-purple-500/15'}"
 					>
@@ -202,13 +190,13 @@
 		{:else if items.length === 0}
 			<div class="kalenda-glass rounded-3xl p-12 text-center space-y-4 flex flex-col items-center">
 				<KalendaLogo size={56} showWordmark={false} />
-				<h2 class="text-lg font-bold text-white">Noch keine Medien gefunden</h2>
+				<h2 class="text-lg font-bold text-white">Noch keine Titel vorhanden</h2>
 				<p class="text-sm text-purple-200/70 max-w-md mx-auto">
-					Lege 4K-MKV- oder MP4-Dateien in dein Medien-Verzeichnis und starte einen Scan im Admin-Dashboard.
+					Füge Filme oder Serien zu deiner Bibliothek hinzu und starte einen Scan im Admin-Bereich.
 				</p>
 				{#if session.user?.role === 'admin'}
 					<a href="/admin" class="inline-block kalenda-btn-primary px-5 py-2.5 rounded-xl text-sm font-bold">
-						Zum Admin-Dashboard
+						Zum Admin-Bereich
 					</a>
 				{/if}
 			</div>

@@ -549,8 +549,6 @@ private fun TvHeroBanner(
     onPlay: () -> Unit,
     onDetails: () -> Unit
 ) {
-    val videoStream = item.streams.firstOrNull { it.streamType == "video" }
-    val audioStream = item.streams.firstOrNull { it.streamType == "audio" }
     val backdropUrl = apiClient.resolveAbsoluteUrl(item.backdropPath.ifBlank { item.posterPath })
 
     Box(
@@ -594,18 +592,18 @@ private fun TvHeroBanner(
                 .padding(horizontal = 36.dp, vertical = 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val metaLine = buildList {
+                if (item.year > 0) add(item.year.toString())
+                val dur = formatDuration(item.durationMs)
+                if (dur.isNotBlank()) add(dur)
+            }.joinToString("  ·  ")
+
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TechBadge("DIRECT PLAY", KalendaColors.Emerald)
-                val res = resolutionLabel(item.height)
-                if (res.isNotBlank()) TechBadge(res, KalendaColors.Purple, filled = true)
-                if (videoStream != null && videoStream.hdrFormat.isNotBlank() && videoStream.hdrFormat != "SDR") {
-                    TechBadge(videoStream.hdrFormat.replace("_", " "), KalendaColors.Indigo)
-                }
-                if (audioStream != null && audioStream.codec.isNotBlank()) {
-                    TechBadge(audioStream.codec.uppercase(), KalendaColors.PurpleLight)
+                if (metaLine.isNotBlank()) {
+                    Text(text = metaLine, color = KalendaColors.PurpleLight, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (item.fskRating > 0) TechBadge("FSK ${item.fskRating}", KalendaColors.TextMuted)
             }
@@ -613,31 +611,22 @@ private fun TvHeroBanner(
             Text(
                 text = item.title,
                 color = Color.White,
-                fontSize = 34.sp,
+                fontSize = 36.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            val metaLine = buildList {
-                if (item.year > 0) add(item.year.toString())
-                val dur = formatDuration(item.durationMs)
-                if (dur.isNotBlank()) add(dur)
-                if (item.container.isNotBlank()) add(item.container.uppercase())
-            }.joinToString("  ·  ")
-
-            if (metaLine.isNotBlank()) {
-                Text(text = metaLine, color = KalendaColors.PurpleLight, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (item.overview.isNotBlank()) {
+                Text(
+                    text = item.overview,
+                    color = KalendaColors.TextSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
-            Text(
-                text = item.overview.ifBlank { "Zero-Copy 4K-HEVC-10-Bit-Streaming direkt von deinem Kalenda-Server." },
-                color = KalendaColors.TextSecondary,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -649,7 +638,7 @@ private fun TvHeroBanner(
                     onClick = onPlay
                 )
                 TvActionButton(
-                    label = "Details & Spuren",
+                    label = "Mehr Infos",
                     primary = false,
                     onClick = onDetails
                 )
@@ -711,7 +700,6 @@ private fun TvPosterCard(
         label = "cardBorder"
     )
     val posterUrl = apiClient.resolveAbsoluteUrl(item.posterPath)
-    val videoStream = item.streams.firstOrNull { it.streamType == "video" }
     val progress = if (item.durationMs > 0 && item.positionMs > 0) {
         (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -756,26 +744,12 @@ private fun TvPosterCard(
                         contentDescription = null,
                         modifier = Modifier.size(54.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = item.container.uppercase(),
-                        color = KalendaColors.PurpleLight.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp
-                    )
                 }
             }
 
-            // Top-left Resolution / HDR badge
-            Row(
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val res = resolutionLabel(item.height)
-                if (res.isNotBlank()) TechBadge(res, Color.Black, filled = true)
-                if (videoStream != null && videoStream.hdrFormat != "SDR" && videoStream.hdrFormat.isNotBlank()) {
-                    TechBadge(videoStream.hdrFormat.replace("_", " "), KalendaColors.Purple, filled = true)
+            if (item.fskRating > 0) {
+                Box(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    TechBadge("FSK ${item.fskRating}", Color.Black, filled = true)
                 }
             }
 
@@ -810,7 +784,7 @@ private fun TvPosterCard(
                 text = listOfNotNull(
                     item.year.takeIf { it > 0 }?.toString(),
                     formatDuration(item.durationMs).takeIf { it.isNotBlank() }
-                ).joinToString(" · ").ifBlank { item.container.uppercase() },
+                ).joinToString(" · "),
                 color = KalendaColors.TextSecondary,
                 fontSize = 11.sp,
                 maxLines = 1
@@ -942,7 +916,7 @@ private fun TvSettingsStage(
         ) {
             Text("Verbundener Server", color = KalendaColors.PurpleLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text(serverUrl, color = Color.White, fontSize = 18.sp, fontFamily = FontFamily.Monospace)
-            Text("Angemeldet als: $username · Direct-Play-First (SurfaceView HDR / 24p)", color = KalendaColors.TextSecondary, fontSize = 13.sp)
+            Text("Angemeldet als: $username", color = KalendaColors.TextSecondary, fontSize = 13.sp)
         }
 
         if (!scanMessage.isNullOrBlank()) {
@@ -1016,42 +990,33 @@ private fun TvMediaDetailScreen(
                 }
             }
 
-            // Metadata & Streams
+            // Metadata
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val res = resolutionLabel(item.height)
-                    if (res.isNotBlank()) TechBadge(res, KalendaColors.Purple, filled = true)
-                    TechBadge(item.container.uppercase(), KalendaColors.Indigo)
+                val detailMeta = listOfNotNull(
+                    item.year.takeIf { it > 0 }?.toString(),
+                    formatDuration(item.durationMs).takeIf { it.isNotBlank() }
+                ).joinToString("  ·  ")
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (detailMeta.isNotBlank()) {
+                        Text(detailMeta, color = KalendaColors.PurpleLight, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     if (item.fskRating > 0) TechBadge("FSK ${item.fskRating}", KalendaColors.TextMuted)
                 }
 
                 Text(text = item.title, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
 
                 Text(
-                    text = item.overview.ifBlank { "Bereit für Zero-Copy 4K HDR Direct Play auf deinem Fernseher." },
+                    text = item.overview.ifBlank { "Keine Beschreibung hinterlegt." },
                     color = KalendaColors.TextSecondary,
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
-                    maxLines = 4,
+                    maxLines = 5,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                // Streams breakdown
-                if (item.streams.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item.streams.take(5).forEach { st ->
-                            val label = when (st.streamType) {
-                                "video" -> "${st.codec.uppercase()} ${st.bitDepth}b ${st.hdrFormat}"
-                                "audio" -> "${st.codec.uppercase()} ${st.channels}ch (${st.language.uppercase()})"
-                                else -> "SUB ${st.language.uppercase()}"
-                            }
-                            TechBadge(label, KalendaColors.SurfaceCard)
-                        }
-                    }
-                }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1087,7 +1052,6 @@ fun TvCinemaPlayerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showHud by remember { mutableStateOf(true) }
-    var showStats by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(item.positionMs) }
     var durationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(1L)) }
@@ -1173,20 +1137,8 @@ fun TvCinemaPlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TechBadge(
-                            negotiated.decision.mode.replace("_", " "),
-                            if (negotiated.decision.mode == "DIRECT_PLAY") KalendaColors.Emerald else KalendaColors.Purple
-                        )
-                        if (negotiated.decision.toneMapHdrToSdr) TechBadge("HDR→SDR", KalendaColors.Amber)
-                    }
-                }
+                Text(item.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionButton(label = if (showStats) "Stats aus" else "Stats for Nerds", primary = false) {
-                        showStats = !showStats
-                    }
                     TvActionButton(label = "HUD ausblenden", primary = false) { showHud = false }
                     TvActionButton(label = "Beenden", primary = false, onClick = onExit)
                 }
@@ -1266,26 +1218,6 @@ fun TvCinemaPlayerScreen(
                 TvActionButton(label = "Intro überspringen →", primary = true) {
                     exoPlayer.seekTo(item.introEndMs)
                 }
-            }
-        }
-
-        if (showStats) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 92.dp, end = 24.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xD9090612))
-                    .border(1.dp, KalendaColors.Purple.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text("KALENDA STATS FOR NERDS", color = KalendaColors.PurpleLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text("Mode: ${negotiated.decision.mode} (Stage ${negotiated.decision.stage}/4)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("Surface: SurfaceView (HDR / 24p)", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("Video: ${if (negotiated.decision.videoCopy) "DIRECT COPY" else negotiated.decision.targetVideoCodec}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("Audio: ${if (negotiated.decision.audioCopy) "PASSTHROUGH" else negotiated.decision.targetAudioCodec}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("Sub Delay: ${SubtitleDelayCalculator.formatDelay(subtitleDelayMs)}", color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         }
     }

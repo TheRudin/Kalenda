@@ -32,9 +32,9 @@
 		<div class="absolute -top-24 -right-24 w-56 h-56 rounded-full bg-purple-600/20 blur-3xl pointer-events-none"></div>
 
 		<div class="flex flex-col items-center text-center space-y-3 relative z-10">
-			<KalendaLogo size={72} showWordmark={true} subtitle="4K HDR Direct-Play" />
+			<KalendaLogo size={72} showWordmark={true} subtitle="Dein Heimkino" />
 			<p class="text-sm text-purple-200/70 pt-1">
-				Melde dich bei deinem Kalenda-Medienserver an.
+				Melde dich bei Kalenda an.
 			</p>
 		</div>
 

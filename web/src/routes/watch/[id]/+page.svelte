@@ -71,7 +71,7 @@
 {#if loading}
 	<div class="h-[75dvh] kalenda-glass rounded-3xl flex flex-col items-center justify-center gap-3">
 		<div class="w-10 h-10 rounded-full border-2 border-purple-400 border-t-transparent animate-spin"></div>
-		<p class="text-sm text-purple-200/80">Decision Engine verhandelt optimalen Stream…</p>
+		<p class="text-sm text-purple-200/80">Wiedergabe wird gestartet…</p>
 	</div>
 {:else if errorMsg}
 	<div class="kalenda-glass rounded-3xl p-10 text-center space-y-4">

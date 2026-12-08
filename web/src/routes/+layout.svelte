@@ -11,7 +11,11 @@
 	onMount(async () => {
 		session.init();
 		if (session.isAuthenticated) {
-			await session.syncMe();
+			const ok = await session.syncMe();
+			if (!ok && $page.url.pathname !== '/login') {
+				session.clear();
+				goto('/login');
+			}
 		} else if ($page.url.pathname !== '/login') {
 			goto('/login');
 		}
