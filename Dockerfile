@@ -17,15 +17,17 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kalenda
 
 # Stage 3: Slim Debian runtime with FFmpeg, Intel/AMD VA-API, and Vulkan drivers
 FROM debian:bookworm-slim AS runtime
+ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     ffmpeg \
-    intel-media-va-driver \
-    i965-va-driver \
     mesa-va-drivers \
     mesa-vulkan-drivers \
     libvulkan1 \
     vainfo \
+    && if [ "$TARGETARCH" = "amd64" ]; then \
+        apt-get install -y --no-install-recommends intel-media-va-driver i965-va-driver; \
+    fi \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /data /media /dev/shm/kalenda
