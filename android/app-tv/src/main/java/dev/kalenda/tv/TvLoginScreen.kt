@@ -206,9 +206,9 @@ fun TvLoginScreen(
                     .clip(RoundedCornerShape(24.dp))
                     .background(KalendaColors.SurfaceGlass)
                     .border(1.dp, KalendaColors.BorderSubtle, RoundedCornerShape(24.dp))
-                    .padding(28.dp)
+                    .padding(horizontal = 26.dp, vertical = 22.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "Anmelden",

@@ -10,6 +10,7 @@
         android:icon="@drawable/ic_kalenda_elephant"
         android:banner="@drawable/ic_kalenda_elephant"
         android:label="Kalenda TV"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainTvActivity"
